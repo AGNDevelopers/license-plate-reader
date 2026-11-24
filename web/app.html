@@ -168,6 +168,8 @@ details.adv summary:hover, details.perf summary:hover { color: var(--text); }
 .bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; align-items: end; height: 46px; }
 .bars span { display: block; background: var(--steel); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .9; }
 .bars span.zero { background: var(--line-soft); }
+.sumlink { font-size: 12.5px; color: var(--steel-hi); text-decoration: none; justify-self: start; }
+.sumlink:hover { text-decoration: underline; }
 .bars-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
 details.perf { border-top: 1px solid var(--line-soft); padding-top: 12px; display: grid; gap: 10px; }
 details.perf[open] summary { margin-bottom: 10px; }
@@ -337,6 +339,7 @@ details.perf[open] summary { margin-bottom: 10px; }
             <div class="reads-label"><span>Last 60 minutes</span><span id="st-hour">0 vehicles</span></div>
             <div class="bars" id="bars" role="img" aria-label="No vehicles in the last hour"></div>
             <div class="bars-axis"><span>60 min ago</span><span>now</span></div>
+            <a class="sumlink" href="/history#summary">Today's summary and past days →</a>
           </div>
           <details class="perf">
             <summary>Reader performance</summary>

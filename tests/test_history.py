@@ -120,6 +120,49 @@ class Search(unittest.TestCase):
         self.assertIn(',"\'=HYPERLINK', H.to_csv(rows))  # quoted because the value has quotes; leading '
 
 
+class Summary(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = lpr_store.EventStore(self.tmp.name)
+        fill(self.store, ITEMS + [
+            ("2026-11-23 08:10:00", "ABC1234", False, "camera"),
+            ("2026-11-23 08:40:00", "ABC1234", False, "camera"),
+            ("2026-11-23 08:55:00", "WAT123", False, "sim"),
+            ("2026-11-23 17:05:00", "QRS456", False, "camera"),
+        ])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_counts_hours_and_lists(self):
+        s = H.daily_summary(self.store.events, "2026-11-23")
+        # day: WAT123 00:00, ABC1999 unreadable 12:30, ABC1234 x2 08:xx, WAT123 (sim) 08:55, QRS456 17:05
+        self.assertEqual((s["vehicles"], s["logged"], s["different_plates"], s["returning"], s["watchlist_hits"], s["unreadable"]),
+                         (6, 5, 3, 2, 2, 1))
+        self.assertEqual((s["first_seen"], s["last_seen"]), ("00:00:10", "17:05:00"))
+        self.assertEqual(s["hours"][8], 3)
+        self.assertEqual(sum(s["hours"]), 6)
+        self.assertEqual(s["busiest_hours"][0], {"hour": 8, "label": "08:00–09:00", "vehicles": 3})
+        self.assertEqual([b["hour"] for b in s["busiest_hours"]], [8, 0, 12])  # ties: earlier hour first
+        self.assertEqual([w["plate"] for w in s["watchlist"]], ["WAT123", "WAT123"])
+        self.assertEqual(s["top_plates"], [{"plate": "ABC1234", "times": 2}, {"plate": "WAT123", "times": 2}])
+
+    def test_source_filter_and_empty_day(self):
+        s = H.daily_summary(self.store.events, "2026-11-23", sources={"camera"})
+        self.assertEqual((s["vehicles"], s["watchlist_hits"]), (5, 1))
+        e = H.daily_summary(self.store.events, "2026-01-01")
+        self.assertEqual((e["vehicles"], e["busiest_hours"], e["first_seen"], e["hours"]), (0, [], None, [0] * 24))
+        with self.assertRaises(ValueError):
+            H.daily_summary(self.store.events, "../x")
+
+    def test_summary_csv(self):
+        text = H.summary_csv(H.daily_summary(self.store.events, "2026-11-23"))
+        self.assertTrue(text.startswith("﻿Daily summary,2026-11-23\r\nVehicles seen,6\r\n"))
+        self.assertIn("Busiest hours,08:00–09:00 (3); 00:00–01:00 (1); 12:00–13:00 (1)\r\n", text)
+        self.assertIn("08:00,3\r\n", text)
+        self.assertIn("Watchlist plates,Time,Camera\r\nWAT123,00:00:10,Gate\r\n", text)
+
+
 class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -166,6 +209,20 @@ class Api(unittest.TestCase):
         _, hdr, body = self.get("/api/history/export?format=json")
         self.assertEqual(len(json.loads(body)), 5)
         self.assertTrue(hdr["Content-Type"].startswith("application/json"))
+
+    def test_summary_api_and_exports(self):
+        s = json.loads(self.get("/api/summary?day=2026-11-23")[2])
+        self.assertEqual((s["vehicles"], s["watchlist_hits"], s["unreadable"]), (2, 1, 1))
+        s = json.loads(self.get("/api/summary?day=2026-11-22&source=sim")[2])
+        self.assertEqual(s["vehicles"], 1)
+        _, hdr, body = self.get("/api/summary/export?day=2026-11-23&format=csv")
+        self.assertEqual(hdr["Content-Disposition"], 'attachment; filename="daily_summary_2026-11-23.csv"')
+        self.assertIn("Vehicles seen,2", body.decode("utf-8-sig"))
+        _, hdr, body = self.get("/api/summary/export?day=2026-11-23&format=json")
+        self.assertEqual(json.loads(body)["day"], "2026-11-23")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.get("/api/summary?day=24-11-2026")
+        self.assertEqual(cm.exception.code, 400)
 
     def test_page_served_and_picture_link_works(self):
         st, hdr, body = self.get("/history")

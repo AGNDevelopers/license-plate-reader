@@ -108,6 +108,72 @@ def search(events_dir, *, plate=None, start=None, end=None, kinds=None, sources=
             "days": all_days}
 
 
+def daily_summary(events_dir, day, sources=None, capture_exists=None):
+    """One day at a glance. `day`: 'YYYY-MM-DD' (local). Counts:
+    vehicles = every event (logged + watchlist + unreadable), logged = read clearly (incl. watchlist),
+    different_plates = distinct logged plates, returning = plates logged more than once that day."""
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day or "")):
+        raise ValueError(f"not a day: {day!r}")
+    rows = [row(e, capture_exists) for e in iter_day(events_dir, day)]
+    rows = [r for r in rows if r["date"] == day and (not sources or r["source"] in sources)]
+    rows.sort(key=lambda r: r["detected_time"])
+    logged = [r for r in rows if not r["unread"]]
+    hits = [r for r in rows if r["reason"] == "plate_watchlist_hit"]
+    counts = {}
+    for r in logged:
+        counts[r["plate"]] = counts.get(r["plate"], 0) + 1
+    hours = [0] * 24
+    for r in rows:
+        if r["time"][:2].isdigit():
+            hours[int(r["time"][:2])] += 1
+    peak = max(hours)
+    busiest = [h for h in sorted(range(24), key=lambda h: (-hours[h], h)) if hours[h]][:3] if peak else []
+    return {
+        "day": day,
+        "vehicles": len(rows),
+        "logged": len(logged),
+        "different_plates": len(counts),
+        "returning": sum(1 for c in counts.values() if c > 1),
+        "watchlist_hits": len(hits),
+        "unreadable": len(rows) - len(logged),
+        "first_seen": rows[0]["time"] if rows else None,
+        "last_seen": rows[-1]["time"] if rows else None,
+        "hours": hours,
+        "busiest_hours": [{"hour": h, "label": f"{h:02d}:00–{(h + 1) % 24:02d}:00", "vehicles": hours[h]} for h in busiest],
+        "watchlist": [{"time": r["time"], "plate": r["plate"], "camera": r["camera"], "thumb": r["thumb"],
+                       "event_id": r["event_id"]} for r in hits],
+        "top_plates": [{"plate": p, "times": c} for p, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+                       if c > 1][:10],
+        "days": days(events_dir),
+    }
+
+
+def summary_csv(s):
+    """The daily summary as a small spreadsheet: totals, vehicles per hour, watchlist hits, repeat plates."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["Daily summary", s["day"]])
+    for label, key in (("Vehicles seen", "vehicles"), ("Plates logged", "logged"), ("Different plates", "different_plates"),
+                       ("Plates seen more than once", "returning"), ("Watchlist plates", "watchlist_hits"),
+                       ("Need a manual check (unreadable)", "unreadable"), ("First vehicle", "first_seen"),
+                       ("Last vehicle", "last_seen")):
+        w.writerow([label, "" if s[key] is None else s[key]])
+    w.writerow(["Busiest hours", "; ".join(f"{b['label']} ({b['vehicles']})" for b in s["busiest_hours"])])
+    w.writerow([])
+    w.writerow(["Hour", "Vehicles"])
+    for h, n in enumerate(s["hours"]):
+        w.writerow([f"{h:02d}:00", n])
+    w.writerow([])
+    w.writerow(["Watchlist plates", "Time", "Camera"])
+    for x in s["watchlist"]:
+        w.writerow([_cell(x["plate"]), x["time"], _cell(x["camera"])])
+    w.writerow([])
+    w.writerow(["Plates seen more than once", "Times"])
+    for x in s["top_plates"]:
+        w.writerow([_cell(x["plate"]), x["times"]])
+    return "﻿" + buf.getvalue()
+
+
 def _cell(value):
     """Text cell safe for Excel: a leading = + - @ would be run as a formula (e.g. a camera name)."""
     s = "" if value is None else str(value)

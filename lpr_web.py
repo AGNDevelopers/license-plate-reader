@@ -10,6 +10,8 @@ Endpoints
     GET  /history               web/history.html (search past days; #summary = daily summary)
     GET  /api/history?plate=&from=&to=&kind=&source=&limit=&offset=   search events/*.jsonl (lpr_history.py)
     GET  /api/history/export?format=csv|json&<same filters>           download all matches
+    GET  /api/summary?day=YYYY-MM-DD&source=   daily summary (lpr_history.daily_summary)
+    GET  /api/summary/export?day=&format=csv|json&source=
     GET  /assets/<file>         shared .css/.js/.svg from web/, .woff2 from web/fonts/ (no internet needed)
     GET  /api/health            {"ok": true} (status dot in the UI)
     GET  /api/samples           labelled sample images (samples/*_<PLATE>.jpg)
@@ -245,6 +247,21 @@ class Handler(BaseHTTPRequestHandler):
                                       f"plate_history_{time.strftime('%Y-%m-%d_%H%M')}.json")
         return self.send_json(res)
 
+    def summary(self, q, export=False):
+        day = q.get("day", [""])[0] or time.strftime("%Y-%m-%d")
+        sources = {x for x in q.get("source", [""])[0].split(",") if x} or None
+        try:
+            s = lpr_history.daily_summary(STORE.events, day, sources=sources,
+                                          capture_exists=lambda url: STORE.capture_path(url) is not None)
+        except ValueError as e:
+            return self.send_json({"error": str(e)}, 400)
+        if not export:
+            return self.send_json(s)
+        if q.get("format", ["csv"])[0] == "json":
+            s.pop("days", None)
+            return self.send_download(json.dumps(s, indent=2), "application/json; charset=utf-8", f"daily_summary_{day}.json")
+        return self.send_download(lpr_history.summary_csv(s), "text/csv; charset=utf-8", f"daily_summary_{day}.csv")
+
     def send_file(self, path, ctype):
         data = path.read_bytes()
         self.send_response(200)
@@ -265,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(HISTORY, "text/html; charset=utf-8")
         if url.path == "/api/history":
             return self.history(q)
+        if url.path in ("/api/summary", "/api/summary/export"):
+            return self.summary(q, export=url.path.endswith("/export"))
         if url.path == "/api/history/export":
             fmt = q.get("format", ["csv"])[0]
             return self.history(q, export=fmt if fmt in ("csv", "json") else "csv")

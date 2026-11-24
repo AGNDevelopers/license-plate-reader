@@ -62,6 +62,41 @@ dialog::backdrop { background: rgba(8, 10, 13, .6); }
 details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
 .dt-json { margin: 12px 0 0; padding: 12px; background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--r-sm);
   font: 12px/1.45 var(--f-plate); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+/* daily summary */
+:root { --bar: #5d95cf; }  /* chart series: steel blue with enough chroma (dataviz validator, dark surface) */
+.f.inline { display: inline-flex; align-items: center; gap: 8px; }
+.stiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .stiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stile { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--r); padding: 14px 16px; display: grid; gap: 2px; min-width: 0; }
+.stile b { font: 700 26px/1.2 var(--f-display); font-stretch: 112%; font-variant-numeric: tabular-nums; }
+.stile span { color: var(--muted); font-size: 12.5px; }
+.stile.lead { background: linear-gradient(160deg, rgba(108,147,186,.28), rgba(77,115,152,.08)); border-color: rgba(108,147,186,.4); }
+.stile.warn b { color: var(--warn); } .stile.alarm b { color: #ff8a80; }
+#s-span { font-size: 18px; line-height: 1.6; }
+.chart { padding: 16px 18px; display: grid; gap: 12px; }
+.hchart { position: relative; }
+.hbars { height: 170px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: 2px;
+  border-bottom: 1px solid var(--line); padding-top: 20px; }
+.hbar { position: relative; height: 100%; display: flex; align-items: flex-end; justify-content: center; cursor: default; outline: none; }
+.hbar i { display: block; width: min(24px, 80%); background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
+.hbar.zero i { height: 2px !important; background: var(--line-soft); border-radius: 0; }
+.hbar:hover i, .hbar:focus-visible i { filter: brightness(1.18); }
+.hbar:focus-visible { box-shadow: inset 0 0 0 2px var(--steel-hi); border-radius: 4px; }
+.hbar em { position: absolute; font: 600 11.5px var(--f-body); font-style: normal; color: var(--text); transform: translateY(-100%); padding-bottom: 3px; }
+.haxis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11.5px; padding-top: 6px; }
+.htip { position: absolute; top: 0; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 9px; font-size: 12.5px; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.htip b { font-variant-numeric: tabular-nums; }
+.tbl-wrap { overflow-x: auto; margin-top: 10px; }
+.htable { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.htable th, .htable td { padding: 4px 8px; border: 1px solid var(--line-soft); text-align: center; }
+.htable th { color: var(--muted); font-weight: 500; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.plist { padding: 16px 18px; display: grid; gap: 10px; align-content: start; }
+.prow { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: 6px; }
+.prow img { width: 72px; height: 36px; object-fit: cover; border-radius: 4px; }
+.prow .muted { color: var(--muted); font-size: 13px; margin-left: auto; }
+.none { color: var(--muted); font-size: 13.5px; }
 .alert { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
 </style>
 </head>
@@ -79,8 +114,9 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
   <div class="inner page">
     <div class="head">
       <div><h1>History</h1><p>Every plate the reader has logged, kept on this computer.</p></div>
-      <nav class="tabs" aria-label="History views" hidden>
+      <nav class="tabs" aria-label="History views">
         <a href="#search" data-view="search" aria-current="page">Search</a>
+        <a href="#summary" data-view="summary">Daily summary</a>
       </nav>
     </div>
 
@@ -131,6 +167,55 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
         <div class="list" id="list"></div>
         <button class="btn more" id="more" hidden>Show more</button>
       </section>
+    </section>
+    <section class="view" id="view-summary" aria-label="Daily summary">
+      <div class="card filters">
+        <div class="quick">
+          <button type="button" class="btn" id="dPrev">‹ Previous day</button>
+          <label class="f inline">Day <input type="date" id="dDay"></label>
+          <button type="button" class="btn" id="dNext">Next day ›</button>
+          <label class="f inline">Source
+            <select id="dSource">
+              <option value="">All</option>
+              <option value="camera">Network camera</option>
+              <option value="webcam">Webcam</option>
+              <option value="video">Video file</option>
+              <option value="sim">Drive-by demo</option>
+            </select></label>
+          <div class="actions">
+            <a class="btn" id="sCsv" href="#">Export spreadsheet (.csv)</a>
+            <a class="btn" id="sJson" href="#">Export data file (.json)</a>
+          </div>
+        </div>
+      </div>
+      <div class="alert" id="sErr" hidden></div>
+      <div class="stiles">
+        <div class="stile lead"><b id="s-veh">–</b><span>Vehicles seen</span></div>
+        <div class="stile"><b id="s-uniq">–</b><span id="s-uniq-sub">Different plates</span></div>
+        <div class="stile" id="s-watch-tile"><b id="s-watch">–</b><span>Watchlist plates</span></div>
+        <div class="stile" id="s-unread-tile"><b id="s-unread">–</b><span>Need a manual check</span></div>
+        <div class="stile"><b id="s-span">–</b><span>First – last vehicle</span></div>
+      </div>
+      <section class="card chart" aria-labelledby="hTitle">
+        <div class="rhead"><b id="hTitle">Vehicles per hour</b><span id="s-busy"></span></div>
+        <div class="hchart">
+          <div class="hbars" id="hbars" role="list" aria-label="Vehicles per hour"></div>
+          <div class="haxis" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div>
+          <div class="htip" id="htip" role="status" hidden></div>
+        </div>
+        <details class="rec"><summary>Show as a table</summary>
+          <div class="tbl-wrap"><table class="htable" id="htable"></table></div></details>
+      </section>
+      <div class="two">
+        <section class="card plist" aria-labelledby="wTitle">
+          <div class="rhead"><b id="wTitle">Watchlist plates</b></div>
+          <div id="s-wlist"></div>
+        </section>
+        <section class="card plist" aria-labelledby="rTitle">
+          <div class="rhead"><b id="rTitle">Seen more than once</b></div>
+          <div id="s-rlist"></div>
+        </section>
+      </div>
     </section>
   </div>
 </main>
@@ -240,9 +325,65 @@ function details(r) {
 $("dtClose").onclick = () => $("details").close();
 $("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
 
+/* ---------- daily summary ---------- */
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+function shiftDay(dayStr, n) { const d = new Date(dayStr + "T12:00:00"); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+const hourLabel = (h) => `${pad2(h)}:00–${pad2((h + 1) % 24)}:00`;
+async function loadSummary() {
+  const day = $("dDay").value || todayStr(), src = $("dSource").value;
+  const p = new URLSearchParams({ day }); if (src) p.set("source", src);
+  $("sCsv").href = `/api/summary/export?format=csv&${p}`; $("sJson").href = `/api/summary/export?format=json&${p}`;
+  $("dNext").disabled = day >= todayStr();
+  $("sErr").hidden = true;
+  let s;
+  try { const r = await fetch(`/api/summary?${p}`); s = await r.json(); if (!r.ok) throw new Error(s.error); }
+  catch (e) { $("sErr").textContent = e.message === "Failed to fetch" ? "The reader isn't running. Start it with start.bat, then try again." : `Couldn't load the summary: ${e.message}`; $("sErr").hidden = false; return; }
+  $("s-veh").textContent = s.vehicles;
+  $("s-uniq").textContent = s.different_plates;
+  $("s-uniq-sub").textContent = s.returning ? `Different plates · ${s.returning} seen more than once` : "Different plates";
+  $("s-watch").textContent = s.watchlist_hits; $("s-watch-tile").classList.toggle("alarm", s.watchlist_hits > 0);
+  $("s-unread").textContent = s.unreadable; $("s-unread-tile").classList.toggle("warn", s.unreadable > 0);
+  $("s-span").textContent = s.first_seen ? `${s.first_seen.slice(0, 5)} – ${s.last_seen.slice(0, 5)}` : "–";
+  $("s-busy").textContent = s.busiest_hours.length ? `Busiest: ${s.busiest_hours.map((b) => `${b.label} (${b.vehicles})`).join(", ")}` : "No vehicles this day";
+  // one series, so no legend: the title names it. Value shown only on the busiest bar; every bar has a tooltip.
+  const max = Math.max(1, ...s.hours), top = s.busiest_hours[0]?.hour;
+  $("hbars").innerHTML = s.hours.map((n, h) => `<div class="hbar${n ? "" : " zero"}" role="listitem" tabindex="0" data-h="${h}" data-n="${n}"
+      aria-label="${hourLabel(h)}: ${plural(n, "vehicle")}"><i style="height:${n ? Math.max(3, (n / max) * 100) : 0}%"></i>${h === top && n ? `<em style="bottom:${(n / max) * 100}%">${n}</em>` : ""}</div>`).join("");
+  $("hbars").querySelectorAll(".hbar").forEach((b) => {
+    const show = () => { const tip = $("htip"); tip.innerHTML = `${hourLabel(+b.dataset.h)} · <b>${plural(+b.dataset.n, "vehicle")}</b>`;
+      tip.style.left = `${b.offsetLeft + b.offsetWidth / 2}px`; tip.hidden = false;
+      const barTop = b.offsetTop + b.querySelector("i").offsetTop;  // sit just above the hovered bar (and its label)
+      tip.style.top = `${Math.max(-10, barTop - tip.offsetHeight - 22)}px`; };
+    b.addEventListener("mouseenter", show); b.addEventListener("focus", show);
+    b.addEventListener("mouseleave", () => { $("htip").hidden = true; }); b.addEventListener("blur", () => { $("htip").hidden = true; });
+  });
+  $("htable").innerHTML = `<tr><th>Hour</th>${s.hours.map((_, h) => `<th>${pad2(h)}</th>`).join("")}</tr><tr><th>Vehicles</th>${s.hours.map((n) => `<td>${n}</td>`).join("")}</tr>`;
+  $("s-wlist").innerHTML = s.watchlist.length ? s.watchlist.map((w) => `<div class="prow">${w.thumb ? `<img src="${esc(w.thumb)}" alt="">` : ""}<span class="plate">${esc(w.plate)}</span><span class="muted">${esc(w.time)} · ${esc(w.camera)}</span></div>`).join("")
+    : `<div class="none">No watchlist plates this day.</div>`;
+  $("s-rlist").innerHTML = s.top_plates.length ? s.top_plates.map((t) => `<div class="prow"><span class="plate">${esc(t.plate)}</span><span class="muted">${t.times} times</span></div>`).join("")
+    : `<div class="none">No plate was seen more than once.</div>`;
+}
+$("dPrev").onclick = () => { $("dDay").value = shiftDay($("dDay").value || todayStr(), -1); loadSummary(); };
+$("dNext").onclick = () => { $("dDay").value = shiftDay($("dDay").value || todayStr(), 1); loadSummary(); };
+$("dDay").addEventListener("change", loadSummary);
+$("dSource").addEventListener("change", loadSummary);
+
+/* ---------- tabs (#search / #summary) ---------- */
+function showView(name) {
+  document.querySelectorAll(".tabs a").forEach((a) => {
+    if (a.dataset.view === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
+  if (name === "summary") loadSummary();
+}
+document.querySelectorAll(".tabs a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", "#" + a.dataset.view); showView(a.dataset.view); }));
+window.addEventListener("hashchange", () => showView(location.hash === "#summary" ? "summary" : "search"));
+
 /* ---------- start ---------- */
+$("dDay").value = todayStr(); $("dDay").max = todayStr();
 setRange("7");
 run();
+if (location.hash === "#summary") showView("summary");
 </script>
 </body>
 </html>
