@@ -8,6 +8,8 @@ platform's event envelope (lpr_events.py): plate_read, plate_watchlist_hit (watc
 lpr_config.json) or plate_unreadable. Pictures go to captures/, every envelope also to
 events/<day>.jsonl (lpr_store.py). Only an RTSP/HTTP source is "linked" to the configured NX camera id.
 For a video file, event times are the processing start plus the video time.
+With LPR_EMIT_EVENTS=1 + LPR_DATABASE_URL, envelopes are delivered to post_processing.events
+(lpr_delivery.py; LPR_EMIT_SOURCES, default "camera" = RTSP/HTTP sources only).
 """
 import argparse
 import base64
@@ -325,8 +327,12 @@ def main():
     sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script folder off sys.path
     from lpr_events import wall_times
     from lpr_store import CONFIG_PATH, EventStore, load_config
+    import lpr_delivery
     config = load_config(a.config or CONFIG_PATH)
     store = EventStore(a.store or Path(__file__).parent)
+    emit_on, dsn, sources = lpr_delivery.settings_from_env()
+    delivery = (lpr_delivery.Delivery(dsn, lpr_delivery.Outbox(store.events / "outbox.sqlite3"), sources=sources,
+                                      log=lambda m: print(m, file=sys.stderr)).start() if emit_on else None)
     start_ms = time.time() * 1000
 
     def emit(events, frame_no):
@@ -341,6 +347,8 @@ def main():
             env = store.record(ev, config, first_seen_ms=first_ms, last_seen_ms=last_ms, linked=live,
                                source="camera" if live else "video", camera_name=None if live else "Video file",
                                now_ms=now_ms)
+            if delivery is not None:
+                delivery.submit(env)
             line = json.dumps(env)
             print(line, flush=True)
             if events_f:
@@ -375,6 +383,10 @@ def main():
         writer.release()
     if events_f:
         events_f.close()
+    if delivery is not None:  # one last attempt for plates seen at the very end; the rest stay in the outbox
+        result = delivery.stop(flush=True)
+        if result and result[1]:
+            print(f"{result[1]} platform event(s) still waiting in {delivery.outbox.path}", file=sys.stderr)
 
 
 if __name__ == "__main__":

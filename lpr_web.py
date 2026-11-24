@@ -20,11 +20,14 @@ Endpoints
     GET  /api/config            camera name, site, linked or not, watchlist
     POST /api/config            JSON body (Content-Type application/json) merged into lpr_config.json
     GET  /captures/<day>/<id>.jpg   plate picture of an event (media.thumbnail_url)
+    GET  /api/delivery          platform delivery status (enabled, writable, waiting, last error)
 
 Every plate event is also an envelope in the platform's event format (lpr_events.py), with its
 picture in captures/ and a line in events/<day>.jsonl (lpr_store.py). Sessions say their `source`
 (sim | video | webcam; /stream = camera): only a live network camera is "linked", i.e. gets the
 configured NX camera id and so bookmark actions.
+With LPR_EMIT_EVENTS=1 + LPR_DATABASE_URL, envelopes are also delivered to Post-Processing's
+post_processing.events by lpr_delivery.py (background thread; never blocks reading).
 """
 import argparse
 import json
@@ -43,6 +46,7 @@ sys.path.insert(0, str(ROOT))
 from lpr_demo import PlateReader, PlateTracker, annotate, crop_b64  # noqa: E402
 from lpr_events import clean_config, wall_times  # noqa: E402
 from lpr_store import CONFIG_PATH, EventStore, load_config, save_config  # noqa: E402
+import lpr_delivery  # noqa: E402
 
 SAMPLES = ROOT / "samples"
 WEB = ROOT / "web"
@@ -56,6 +60,7 @@ MAX_CONFIG_BODY = 1024 * 1024
 STORE = EventStore(ROOT)              # tests point these at a temp folder
 CONFIG_FILE = CONFIG_PATH
 CONFIG, CONFIG_LOCK = load_config(CONFIG_FILE), threading.Lock()
+DELIVERY = None                       # lpr_delivery.Delivery when LPR_EMIT_EVENTS is on (main / tests)
 # Browser sources: (camera name in the event, linked). A demo or a local file never gets NX bookmarks.
 SOURCES = {"sim": ("Drive-by demo", False), "video": ("Video file", False), "webcam": ("Webcam", False)}
 
@@ -137,6 +142,8 @@ def stamp(sess, events):
         first_ms, last_ms = wall_times(ev, now * 1000)
         env = STORE.record(ev, config, first_seen_ms=first_ms, last_seen_ms=last_ms, linked=sess.linked,
                            source=sess.source, camera_name=sess.camera_name, now_ms=now * 1000)
+        if DELIVERY is not None:
+            DELIVERY.submit(env)  # local outbox + wake the writer; never waits for the database
         ev["wall"] = time.strftime("%H:%M:%S", time.localtime(first_ms / 1000))
         ev["date"] = time.strftime("%Y-%m-%d", time.localtime(first_ms / 1000))
         ev["epoch"] = round(first_ms / 1000, 3)
@@ -228,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                     and p.suffix in ASSET_TYPES and p.is_file()):
                 return self.send_file(p, ASSET_TYPES[p.suffix])
             return self.send_json({"error": "not found"}, 404)
+        if url.path == "/api/delivery":
+            return self.send_json(DELIVERY.status() if DELIVERY is not None else {"enabled": False})
         if url.path == "/api/health":
             return self.send_json({"ok": True})
         if url.path == "/api/samples":
@@ -350,6 +359,18 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+def start_delivery(env=None):
+    """Platform delivery (Phase 2) when LPR_EMIT_EVENTS=1 and LPR_DATABASE_URL are set."""
+    global DELIVERY
+    enabled, dsn, sources = lpr_delivery.settings_from_env(env)
+    if not enabled:
+        print("Platform events: off (set LPR_EMIT_EVENTS=1 and LPR_DATABASE_URL to deliver to post_processing.events)")
+        return None
+    DELIVERY = lpr_delivery.Delivery(dsn, lpr_delivery.Outbox(STORE.events / "outbox.sqlite3"), sources=sources).start()
+    print(f"Platform events: on, delivering sources {', '.join(sorted(sources))}")
+    return DELIVERY
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to expose on the LAN")
@@ -363,6 +384,7 @@ def main():
     except OSError:
         sys.exit(f"Port {a.port} is already in use: the Plate Reader may already be running at {url}")
     threading.Thread(target=prune_loop, daemon=True).start()
+    start_delivery()
     print(f"LPR demo UI: {url}  (Ctrl+C to stop)")
     if a.open:
         import webbrowser

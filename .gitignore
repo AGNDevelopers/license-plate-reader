@@ -9,3 +9,4 @@ outputs/
 captures/
 events/
 lpr_config.json
+.devdb/

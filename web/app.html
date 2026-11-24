@@ -440,6 +440,7 @@ details.perf[open] summary { margin-bottom: 10px; }
           <input type="range" id="s-det" min="0.1" max="0.95" step="0.05" value="0.5">
           <small>Lower finds more plates but may box things that aren't plates.</small></div>
         <div class="field"><span class="lbl">Video system link</span><small id="h-link">Checking…</small></div>
+        <div class="field"><span class="lbl">Security platform</span><small id="h-platform">Checking…</small></div>
         <div class="field"><label for="s-votes">Clear views needed per vehicle</label><output id="o-votes"></output>
           <input type="range" id="s-votes" min="1" max="6" step="1" value="2"></div>
       </div>
@@ -518,7 +519,17 @@ $("settingsReset").onclick = () => { applySettings({}); saveSettings(); };
 $("detailsClose").onclick = () => $("details").close();
 $("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
 const dlg = $("settings");
-$("settingsBtn").onclick = () => dlg.showModal();
+$("settingsBtn").onclick = () => { dlg.showModal(); showDelivery(); };
+/* Advanced -> Security platform: is the reader handing events to the platform (lpr_delivery.py)? */
+async function showDelivery() {
+  const el = $("h-platform");
+  try {
+    const s = await (await fetch("/api/delivery", { cache: "no-store" })).json();
+    el.textContent = !s.enabled ? "Off. Plates are kept on this computer only."
+      : s.waiting ? `${plural(s.waiting, "event")} waiting to be sent${s.writable === false ? ": the platform can't be reached right now. They're kept and retried every 30 seconds." : "."}`
+      : s.writable ? "Connected. All events have been sent." : "Starting…";
+  } catch { el.textContent = "Unknown (the reader isn't responding)."; }
+}
 $("settingsClose").onclick = () => dlg.close();
 dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
 
