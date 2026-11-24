@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plate History</title>
+<link rel="stylesheet" href="/assets/base.css">
+<style>
+.page { padding-block: 22px 40px; display: grid; gap: 18px; }
+.head { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px; }
+.head h1 { margin: 0; font: 800 24px/1.1 var(--f-display); font-stretch: 125%; text-transform: uppercase; }
+.head p { margin: 0; color: var(--muted); font-size: 14px; }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; margin-left: auto; }
+.tabs a { padding: 8px 14px; font-size: 13.5px; color: var(--muted); text-decoration: none; }
+.tabs a + a { border-left: 1px solid var(--line); }
+.tabs a[aria-current="page"] { background: var(--steel); color: #fff; }
+.view { display: none; gap: 16px; } .view.active { display: grid; }
+
+.filters { padding: 16px 18px; display: grid; gap: 14px; }
+.frow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 14px; align-items: end; }
+.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
+.f input, .f select { padding: 8px 10px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg-2); color: var(--text); min-width: 0; }
+.f input.plate-in { font: 600 14px var(--f-plate); letter-spacing: 1px; text-transform: uppercase; }
+.f input.plate-in::placeholder { font: 400 13.5px var(--f-body); letter-spacing: 0; text-transform: none; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.quick .lbl { color: var(--muted); font-size: 13px; margin-right: 4px; }
+.quick .btn.on { border-color: var(--steel-hi); background: var(--steel-soft); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+
+.results { padding: 16px 18px; display: grid; gap: 12px; }
+.rhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.rhead b { font: 700 15px var(--f-display); font-stretch: 125%; text-transform: uppercase; }
+.rhead span { color: var(--muted); font-size: 13px; }
+.list { display: grid; gap: 8px; }
+.item { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 10px 12px;
+  background: var(--bg-2); border: 1px solid var(--line-soft); border-left: 3px solid var(--steel-hi); border-radius: 6px; cursor: pointer; text-align: left; color: inherit; width: 100%; }
+.item:hover { border-color: var(--line); }
+.item.unread { border-left-color: var(--warn); }
+.item.watch { border-left-color: #e5534b; background: rgba(229, 83, 75, .07); }
+.item .pic { width: 96px; height: 48px; border-radius: 4px; background: var(--panel-2); display: grid; place-items: center; overflow: hidden;
+  color: var(--muted); font-size: 11px; text-align: center; line-height: 1.2; }
+.item .pic img { width: 100%; height: 100%; object-fit: cover; }
+.item .meta { color: var(--muted); font-size: 12.5px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.item .when { text-align: right; font-size: 13px; white-space: nowrap; }
+.item .when small { display: block; color: var(--muted); font-size: 12px; }
+.unread-label { font-weight: 600; color: var(--warn); font-size: 14px; }
+.flag { color: #ff8a80; font-weight: 600; }
+@media (max-width: 560px) { .item { grid-template-columns: 72px minmax(0, 1fr); } .item .pic { width: 72px; height: 40px; } .item .when { grid-column: 2; text-align: left; } }
+.empty { color: var(--muted); text-align: center; padding: 34px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
+.more { justify-self: center; }
+
+dialog { border: 1px solid var(--line); padding: 0; border-radius: var(--r); background: var(--panel); color: var(--text);
+  width: min(520px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+dialog::backdrop { background: rgba(8, 10, 13, .6); }
+.dlg { padding: 22px; display: grid; gap: 16px; max-height: calc(100vh - 40px); overflow: auto; }
+.dlg-head { display: flex; align-items: center; }
+.dlg-head h2 { margin: 0; font: 800 18px var(--f-display); font-stretch: 125%; text-transform: uppercase; }
+.dlg-head .btn { margin-left: auto; }
+.dt-pic img { max-width: 100%; max-height: 160px; border-radius: 6px; display: block; }
+.dt-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13.5px; }
+.dt-rows dt { color: var(--muted); } .dt-rows dd { margin: 0; overflow-wrap: anywhere; }
+details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
+.dt-json { margin: 12px 0 0; padding: 12px; background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--r-sm);
+  font: 12px/1.45 var(--f-plate); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+.alert { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<header class="nav gutter">
+  <div class="inner">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
+    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app">Reader</a><a href="/history" aria-current="page">History</a></nav>
+    <div class="nav-end"><a class="btn primary" href="/app">Open Reader</a></div>
+  </div>
+</header>
+
+<main class="gutter">
+  <div class="inner page">
+    <div class="head">
+      <div><h1>History</h1><p>Every plate the reader has logged, kept on this computer.</p></div>
+      <nav class="tabs" aria-label="History views" hidden>
+        <a href="#search" data-view="search" aria-current="page">Search</a>
+      </nav>
+    </div>
+
+    <section class="view active" id="view-search" aria-label="Search">
+      <form class="card filters" id="filters" autocomplete="off">
+        <div class="frow">
+          <label class="f">Plate (or part of it)<input type="search" name="plate" class="plate-in" placeholder="e.g. NIC 4391" spellcheck="false"></label>
+          <label class="f">From<input type="datetime-local" name="from"></label>
+          <label class="f">To<input type="datetime-local" name="to"></label>
+          <label class="f">Type
+            <select name="kind">
+              <option value="">All</option>
+              <option value="plate_read">Logged plates</option>
+              <option value="plate_watchlist_hit">Watchlist plates</option>
+              <option value="plate_unreadable">Need a manual check</option>
+            </select></label>
+          <label class="f">Source
+            <select name="source">
+              <option value="">All</option>
+              <option value="camera">Network camera</option>
+              <option value="webcam">Webcam</option>
+              <option value="video">Video file</option>
+              <option value="sim">Drive-by demo</option>
+            </select></label>
+        </div>
+        <div class="quick">
+          <span class="lbl">Quick:</span>
+          <button type="button" class="btn" data-range="today">Today</button>
+          <button type="button" class="btn" data-range="yesterday">Yesterday</button>
+          <button type="button" class="btn" data-range="7">Last 7 days</button>
+          <button type="button" class="btn" data-range="30">Last 30 days</button>
+          <button type="button" class="btn" data-range="all">All</button>
+          <div class="actions">
+            <button type="submit" class="btn primary">Search</button>
+          </div>
+        </div>
+      </form>
+
+      <section class="card results" aria-live="polite">
+        <div class="rhead">
+          <b id="count">–</b><span id="countNote"></span>
+          <div class="actions">
+            <a class="btn" id="expCsv" href="#">Export spreadsheet (.csv)</a>
+            <a class="btn" id="expJson" href="#">Export data file (.json)</a>
+          </div>
+        </div>
+        <div class="alert" id="err" hidden></div>
+        <div class="list" id="list"></div>
+        <button class="btn more" id="more" hidden>Show more</button>
+      </section>
+    </section>
+  </div>
+</main>
+
+<footer class="foot gutter">
+  <div class="inner">
+    <span>Plate Reader</span>
+    <p>Runs entirely on this computer. Plate pictures are kept for a limited time (30 days by default); the plate records themselves are kept.</p>
+  </div>
+</footer>
+
+<dialog id="details" aria-labelledby="dtTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="dtTitle">Plate event</h2><button class="btn ghost" id="dtClose">Close</button></div>
+    <div class="dt-pic" id="dtPic"></div>
+    <dl class="dt-rows" id="dtRows"></dl>
+    <details class="rec"><summary>Event record</summary><pre class="dt-json" id="dtJson"></pre></details>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const pad2 = (n) => String(n).padStart(2, "0");
+const localInput = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const PAGE = 100;
+let offset = 0, lastQuery = "";
+
+/* ---------- search ---------- */
+function query() {
+  const f = new FormData($("filters")), p = new URLSearchParams();
+  for (const [k, v] of f) if (String(v).trim()) p.set(k, String(v).trim());
+  return p;
+}
+function setRange(kind) {
+  const now = new Date(), start = new Date(now), end = new Date(now);
+  start.setHours(0, 0, 0, 0); end.setHours(23, 59, 0, 0);
+  if (kind === "yesterday") { start.setDate(start.getDate() - 1); end.setDate(end.getDate() - 1); }
+  else if (kind !== "today" && kind !== "all") start.setDate(start.getDate() - (+kind - 1));
+  const f = $("filters");
+  f.from.value = kind === "all" ? "" : localInput(start);
+  f.to.value = kind === "all" ? "" : localInput(end);
+  document.querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("on", b.dataset.range === kind));
+}
+function itemHtml(r, i) {
+  const watch = r.reason === "plate_watchlist_hit";
+  const head = r.unread
+    ? `<span class="unread-label">Plate unreadable</span> <span style="color:var(--muted);font-size:13px">best guess ${esc(r.plate || "none")}</span>`
+    : `<span class="plate">${esc(r.plate)}</span>`;
+  const pic = r.thumb ? `<img src="${esc(r.thumb)}" alt="" loading="lazy">` : "picture<br>not kept";
+  return `<button class="item${r.unread ? " unread" : watch ? " watch" : ""}" data-i="${i}">
+    <span class="pic">${pic}</span>
+    <span>${head}<span class="meta">${watch ? '<span class="flag">⚑ Watchlist</span>' : ""}${r.unread ? "" : `<span>${Math.floor((r.confidence || 0) * 100)}% sure</span>`}<span>${esc(r.camera)}</span></span></span>
+    <span class="when">${esc(r.time)}<small>${esc(r.date)}</small></span></button>`;
+}
+let rows = [];
+async function run(append = false) {
+  const p = query();
+  if (!append) { offset = 0; rows = []; }
+  p.set("limit", PAGE); p.set("offset", offset);
+  lastQuery = query().toString();
+  $("expCsv").href = `/api/history/export?format=csv&${lastQuery}`;
+  $("expJson").href = `/api/history/export?format=json&${lastQuery}`;
+  $("err").hidden = true;
+  let res;
+  try {
+    const r = await fetch(`/api/history?${p}`);
+    res = await r.json();
+    if (!r.ok) throw new Error(res.error || "Search failed");
+  } catch (e) {
+    $("err").textContent = e.message === "Failed to fetch" ? "The reader isn't running. Start it with start.bat, then try again." : `Couldn't search: ${e.message}`;
+    $("err").hidden = false; return;
+  }
+  rows = rows.concat(res.events); offset = rows.length;
+  $("count").textContent = plural(res.total, "event");
+  $("countNote").textContent = res.days.length ? `Records from ${plural(res.days.length, "day")} on this computer` : "";
+  $("list").innerHTML = rows.length ? rows.map(itemHtml).join("")
+    : `<div class="empty">${res.days.length ? "Nothing matches. Try a wider time range or fewer letters of the plate." : "No plates have been logged yet. Use the Reader, and logged plates will show up here."}</div>`;
+  $("list").querySelectorAll(".item").forEach((b) => b.onclick = () => details(rows[+b.dataset.i]));
+  $("more").hidden = rows.length >= res.total;
+  const hasAny = res.total > 0;
+  for (const id of ["expCsv", "expJson"]) { $(id).toggleAttribute("aria-disabled", !hasAny); $(id).style.pointerEvents = hasAny ? "" : "none"; $(id).style.opacity = hasAny ? "" : ".4"; }
+}
+$("filters").addEventListener("submit", (e) => { e.preventDefault(); run(); });
+$("filters").addEventListener("change", (e) => { if (e.target.name === "from" || e.target.name === "to") document.querySelectorAll("[data-range]").forEach((b) => b.classList.remove("on")); run(); });
+document.querySelectorAll("[data-range]").forEach((b) => b.onclick = () => { setRange(b.dataset.range); run(); });
+$("more").onclick = () => run(true);
+
+/* ---------- details ---------- */
+const ACTION_TEXT = { voice_alert: "Speaker announcement", nx_bookmark: "Video bookmark", escalate: "Email" };
+function details(r) {
+  $("dtPic").innerHTML = r.thumb ? `<img src="${esc(r.thumb)}" alt="Plate picture">` : `<span style="color:var(--muted);font-size:13px">The picture is no longer kept.</span>`;
+  $("dtRows").innerHTML = [
+    ["Plate", r.unread ? `Unreadable (best guess ${esc(r.plate || "none")})` : `<span class="plate">${esc(r.plate)}</span>`],
+    ["Type", esc(r.result)],
+    ["Seen", `${esc(r.date)} ${esc(r.time)}`],
+    ["Camera", esc(r.camera)],
+    ["Source", esc(r.source_name)],
+    ["Certainty", r.unread ? "–" : `${Math.floor((r.confidence || 0) * 100)}%`],
+    ["Alerts", r.actions.length ? r.actions.map((a) => ACTION_TEXT[a] || a).join(", ") : "None (logged only)"],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  $("dtJson").textContent = JSON.stringify(r.envelope, null, 2);
+  $("details").showModal();
+}
+$("dtClose").onclick = () => $("details").close();
+$("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
+
+/* ---------- start ---------- */
+setRange("7");
+run();
+</script>
+</body>
+</html>

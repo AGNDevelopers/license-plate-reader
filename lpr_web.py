@@ -7,6 +7,9 @@ then open http://127.0.0.1:8000
 Endpoints
     GET  /                      web/index.html (landing page)
     GET  /app                   web/app.html (the tool; #photos #drive-by #video #camera, #sim / #runall auto-start)
+    GET  /history               web/history.html (search past days; #summary = daily summary)
+    GET  /api/history?plate=&from=&to=&kind=&source=&limit=&offset=   search events/*.jsonl (lpr_history.py)
+    GET  /api/history/export?format=csv|json&<same filters>           download all matches
     GET  /assets/<file>         shared .css/.js/.svg from web/, .woff2 from web/fonts/ (no internet needed)
     GET  /api/health            {"ok": true} (status dot in the UI)
     GET  /api/samples           labelled sample images (samples/*_<PLATE>.jpg)
@@ -47,11 +50,13 @@ from lpr_demo import PlateReader, PlateTracker, annotate, crop_b64  # noqa: E402
 from lpr_events import clean_config, wall_times  # noqa: E402
 from lpr_store import CONFIG_PATH, EventStore, load_config, save_config  # noqa: E402
 import lpr_delivery  # noqa: E402
+import lpr_history  # noqa: E402
 
 SAMPLES = ROOT / "samples"
 WEB = ROOT / "web"
 INDEX = WEB / "index.html"  # landing page
 APP = WEB / "app.html"      # the tool itself
+HISTORY = WEB / "history.html"
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
                ".woff2": "font/woff2"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -210,6 +215,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_download(self, text, ctype, filename):
+        body = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def history(self, q, export=None):
+        def csv_set(key):
+            v = q.get(key, [""])[0]
+            return {x for x in v.split(",") if x} or None
+        try:
+            res = lpr_history.search(STORE.events, plate=q.get("plate", [""])[0], start=q.get("from", [""])[0],
+                                     end=q.get("to", [""])[0], kinds=csv_set("kind"), sources=csv_set("source"),
+                                     limit=0 if export else min(500, fnum(q, "limit", 100, int)),
+                                     offset=0 if export else fnum(q, "offset", 0, int),
+                                     capture_exists=lambda url: STORE.capture_path(url) is not None)
+        except ValueError as e:
+            return self.send_json({"error": str(e)}, 400)
+        if export == "csv":
+            return self.send_download(lpr_history.to_csv(res["events"]), "text/csv; charset=utf-8",
+                                      f"plate_history_{time.strftime('%Y-%m-%d_%H%M')}.csv")
+        if export == "json":
+            return self.send_download(lpr_history.to_json(res["events"]), "application/json; charset=utf-8",
+                                      f"plate_history_{time.strftime('%Y-%m-%d_%H%M')}.json")
+        return self.send_json(res)
+
     def send_file(self, path, ctype):
         data = path.read_bytes()
         self.send_response(200)
@@ -226,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(INDEX, "text/html; charset=utf-8")
         if url.path in ("/app", "/app/", "/app.html"):
             return self.send_file(APP, "text/html; charset=utf-8")
+        if url.path in ("/history", "/history/", "/history.html"):
+            return self.send_file(HISTORY, "text/html; charset=utf-8")
+        if url.path == "/api/history":
+            return self.history(q)
+        if url.path == "/api/history/export":
+            fmt = q.get("format", ["csv"])[0]
+            return self.history(q, export=fmt if fmt in ("csv", "json") else "csv")
         if url.path.startswith("/assets/"):
             name = unquote(url.path[len("/assets/"):])
             p = WEB / name
