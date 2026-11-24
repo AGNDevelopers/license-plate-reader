@@ -8,6 +8,7 @@ Endpoints
     GET  /                      web/index.html (landing page)
     GET  /app                   web/app.html (the tool; #photos #drive-by #video #camera, #sim / #runall auto-start)
     GET  /history               web/history.html (search past days; #summary = daily summary)
+    GET  /accuracy              web/label.html (label a video's plates; scored with lpr_score.py)
     GET  /api/history?plate=&from=&to=&kind=&source=&limit=&offset=   search events/*.jsonl (lpr_history.py)
     GET  /api/history/export?format=csv|json&<same filters>           download all matches
     GET  /api/summary?day=YYYY-MM-DD&source=   daily summary (lpr_history.daily_summary)
@@ -60,6 +61,7 @@ WEB = ROOT / "web"
 INDEX = WEB / "index.html"  # landing page
 APP = WEB / "app.html"      # the tool itself
 HISTORY = WEB / "history.html"
+LABEL = WEB / "label.html"       # accuracy check: label a video (scored by lpr_score.py)
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
                ".woff2": "font/woff2"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -353,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(APP, "text/html; charset=utf-8")
         if url.path in ("/history", "/history/", "/history.html"):
             return self.send_file(HISTORY, "text/html; charset=utf-8")
+        if url.path in ("/accuracy", "/accuracy/", "/label.html"):
+            return self.send_file(LABEL, "text/html; charset=utf-8")
         if url.path == "/api/history":
             return self.history(q)
         if url.path in ("/api/summary", "/api/summary/export"):
