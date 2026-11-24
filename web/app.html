@@ -168,6 +168,15 @@ details.adv summary:hover, details.perf summary:hover { color: var(--text); }
 .bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; align-items: end; height: 46px; }
 .bars span { display: block; background: var(--steel); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .9; }
 .bars span.zero { background: var(--line-soft); }
+/* network camera signal */
+.camalert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: rgba(229, 83, 75, .16); color: #ffb0a8;
+  border: 1px solid rgba(229, 83, 75, .6); border-left: 4px solid #e5534b; border-radius: 8px; padding: 12px 14px; font-size: 14px; }
+.camalert b { color: #ff8a80; font: 800 14px var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .02em; }
+.camalert .btn { margin-left: auto; color: inherit; border-color: rgba(229, 83, 75, .6); }
+.camok { background: var(--good-soft); color: var(--good); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
+@keyframes blink { 50% { opacity: .55; } }
+.camalert b::before { content: "●  "; animation: blink 1s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) { .camalert b::before { animation: none; } }
 .sumlink { font-size: 12.5px; color: var(--steel-hi); text-decoration: none; justify-self: start; }
 .sumlink:hover { text-decoration: underline; }
 .bars-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
@@ -317,11 +326,15 @@ details.perf[open] summary { margin-bottom: 10px; }
             <button class="btn" id="streamStop" disabled>Stop</button>
           </div>
           <div class="alert" id="streamErr" hidden></div>
+          <div class="camalert" id="camAlert" role="alert" hidden></div>
+          <div class="camok" id="camOk" role="status" hidden></div>
           <div class="stage" id="streamStage">
             <div class="empty" id="streamEmpty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l12-3.5 2 6.5L5 14.5z"/><path d="M8 14l1 4H4"/><path d="M4 16v4"/></svg>
               <b>Not connected</b><span>Paste the camera's address above. It usually starts with rtsp:// and is in the camera's settings.</span></div>
             <img class="feed" id="streamImg" alt="Live camera with plates marked" hidden>
+            <span class="live" id="camBadge" hidden>Live</span>
           </div>
+          <p class="muted" id="camNote" hidden></p>
         </div>
       </section>
 
@@ -595,8 +608,11 @@ function renderStats() {
   const total = stats.reads + stats.low, share = total ? Math.round((stats.reads / total) * 100) : 0;
   $("readBar").style.width = share + "%"; $("readMeter").classList.toggle("none", !total);
   $("readMeter").setAttribute("aria-label", total ? `${share}% of reads were clear` : "No reads yet");
-  const recent = s.length && performance.now() - s[s.length - 1] < 2500;
-  $("st-state").textContent = recent ? "Reading" : stats.frames ? "Idle" : "Not started";
+  // A network camera is read on the reader itself (no frames pass through this page): use its state.
+  const camLive = !!strm.poll && strm.state === "live";  // strm: NETWORK CAMERA section (defined before any call)
+  const camLost = !!strm.poll && (strm.state === "reconnecting" || strm.state === "stale");
+  const recent = camLive || (s.length && performance.now() - s[s.length - 1] < 2500);
+  $("st-state").textContent = camLost ? "Camera signal lost" : recent ? "Reading" : stats.frames ? "Idle" : "Not started";
   $("st-state").classList.toggle("on", !!recent);
   renderActivity();
 }
@@ -1004,23 +1020,87 @@ $("videoStop").onclick = () => { stopVideo(); $("videoBadge").textContent = "Sto
 stoppers.push(() => { if (!video.paused) stopVideo(); });
 
 /* ================= NETWORK CAMERA ================= */
-const strm = { session: null, poll: null, since: 0 };
+/* The reader keeps the camera connection itself and reconnects after a drop (lpr_web.stream); this
+   page shows the signal state from /api/events, sounds an alarm when the signal is lost, and
+   re-attaches the picture if its own connection to the reader ends. */
+const strm = { session: null, poll: null, since: 0, src: "", state: null, lostAt: 0, alarmAt: 0, okTimer: null, failures: 0 };
+const fmtTime = (sec) => { const d = new Date(sec * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };  // 24 h, like the plate log
+const fmtDur = (sec) => sec < 60 ? plural(Math.round(sec), "second") : `${Math.floor(sec / 60)} min ${Math.round(sec % 60)} s`;
+function signalSound(kind) {  // lost: falling three-tone alarm; back: short rising chime
+  if (!$("s-sound").checked) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume?.();
+    const t = audioCtx.currentTime, notes = kind === "lost" ? [[0, 880], [0.25, 660], [0.5, 440], [0.9, 880], [1.15, 660], [1.4, 440]] : [[0, 660], [0.15, 990]];
+    for (const [dt, f] of notes) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = f; o.type = kind === "lost" ? "sawtooth" : "sine";
+      g.gain.setValueAtTime(0.0001, t + dt); g.gain.exponentialRampToValueAtTime(kind === "lost" ? 0.1 : 0.15, t + dt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.22);
+      o.connect(g).connect(audioCtx.destination); o.start(t + dt); o.stop(t + dt + 0.25);
+    }
+  } catch {}
+}
+function streamUrl(resume) {
+  return `/stream?${params({ src: strm.src, session: strm.session, every: $("c-every").value, ...(resume ? { resume: 1 } : {}) })}`;
+}
+function showLost(text) {
+  const a = $("camAlert");
+  a.innerHTML = `<b>Camera signal lost</b><span>${text}</span><button class="btn ghost" id="camMute">Silence alarm</button>`;
+  a.hidden = false; $("camOk").hidden = true;
+  $("camMute").onclick = () => { strm.alarmAt = Infinity; $("camMute").remove(); };
+  $("camBadge").textContent = "Signal lost"; $("camBadge").classList.add("paused");
+}
+function onCamera(cam) {
+  if (!cam) return;
+  const prev = strm.state, now = Date.now() / 1000;
+  // A live state with no new picture for 10 s is treated as lost too (the reader will notice shortly).
+  const state = cam.state === "live" && cam.last_frame_age > 10 ? "stale" : cam.state;
+  if (state === "reconnecting" || state === "stale") {
+    if (prev !== "reconnecting" && prev !== "stale") { strm.lostAt = cam.state === "reconnecting" ? cam.since : now - cam.last_frame_age; strm.alarmAt = 0; }
+    showLost(state === "stale" ? `No picture from the camera since ${fmtTime(strm.lostAt)}. Checking the connection…`
+      : `Lost at ${fmtTime(strm.lostAt)} (${fmtDur(now - strm.lostAt)} ago). Reconnecting automatically, attempt ${cam.attempt}. Plates can't be read until it's back.`);
+    if (now - strm.alarmAt > 60) { signalSound("lost"); strm.alarmAt = now; }  // repeat every minute until silenced or back
+  } else if (state === "live") {
+    if (prev === "reconnecting" || prev === "stale") {
+      $("camAlert").hidden = true;
+      $("camOk").textContent = `Camera back at ${fmtTime(cam.since)}, after ${fmtDur(cam.since - strm.lostAt)} without a signal. Reading plates again.`;
+      $("camOk").hidden = false; clearTimeout(strm.okTimer); strm.okTimer = setTimeout(() => { $("camOk").hidden = true; }, 15000);
+      signalSound("back");
+    }
+    $("camBadge").textContent = "Live"; $("camBadge").classList.remove("paused");
+  } else if (state === "ended" && cam.live && strm.poll) {
+    // The reader's side of the picture stopped (e.g. this page's connection to it broke): re-attach.
+    $("streamImg").src = streamUrl(true);
+  }
+  $("camNote").hidden = !cam.drops;
+  $("camNote").textContent = cam.drops ? `Signal dropped ${plural(cam.drops, "time")} since connecting.` : "";
+  strm.state = state;
+}
 $("streamStart").onclick = async () => {
   const src = $("streamSrc").value.trim();
   if (!src) { $("streamErr").textContent = "Enter the camera's address first."; $("streamErr").hidden = false; return; }
-  stopStream(); strm.session = newSession(); strm.since = 0; $("streamErr").hidden = true;
+  stopStream(); strm.session = newSession(); strm.since = 0; strm.src = src; strm.state = null; strm.failures = 0; $("streamErr").hidden = true;
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch {}  // unlock sound with this click
   const img = $("streamImg");
-  img.onerror = () => { $("streamErr").textContent = "Couldn't connect, or the stream ended. Check the address, username and password, and that this computer can reach the camera."; $("streamErr").hidden = false; };
-  img.src = `/stream?${params({ src, session: strm.session, every: $("c-every").value })}`;
-  img.hidden = false; $("streamEmpty").hidden = true; $("streamStop").disabled = false;
+  img.onerror = () => {
+    if (strm.state) return;  // was connected once: the reader keeps reconnecting, the banner says so
+    $("streamErr").textContent = "Couldn't connect. Check the address, username and password, and that this computer can reach the camera.";
+    $("streamErr").hidden = false; stopStream();
+  };
+  img.src = streamUrl(false);
+  img.hidden = false; $("streamEmpty").hidden = true; $("streamStop").disabled = false; $("camBadge").hidden = false;
   strm.poll = setInterval(async () => {
-    try { const r = await (await fetch(`/api/events?session=${strm.session}&since=${strm.since}`)).json();
-      strm.since = r.next; addEvents(r.events, "Network camera"); } catch {}
+    try {
+      const r = await (await fetch(`/api/events?session=${strm.session}&since=${strm.since}`)).json();
+      strm.since = r.next; addEvents(r.events, "Network camera"); onCamera(r.camera); strm.failures = 0;
+    } catch {
+      if (++strm.failures === 4) showLost("The reader isn't responding. Check that it's still running (start.bat).");
+    }
   }, 700);
 };
 function stopStream() {
   clearInterval(strm.poll); strm.poll = null; const img = $("streamImg"); img.onerror = null; img.removeAttribute("src");
   img.hidden = true; $("streamEmpty").hidden = false; $("streamStop").disabled = true;
+  $("camAlert").hidden = true; $("camOk").hidden = true; $("camBadge").hidden = true; $("camNote").hidden = true; strm.state = null;
 }
 $("streamStop").onclick = stopStream;
 stoppers.push(() => strm.poll && stopStream());

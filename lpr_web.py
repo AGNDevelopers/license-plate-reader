@@ -21,7 +21,8 @@ Endpoints
     POST /api/reset?session=    reset that session's tracker and event log
     POST /api/flush?session=&t= report plates still being tracked (end of video)
     GET  /stream?src=&session=  MJPEG of an RTSP URL / video file, annotated server-side
-    GET  /api/events?session=&since=N   events produced by a /stream session
+    GET  /api/events?session=&since=N   events produced by a /stream session, plus "camera": its signal state
+                                (live | reconnecting | ended), drops, since, attempt, last_frame_age
     GET  /api/config            camera name, site, linked or not, watchlist
     POST /api/config            JSON body (Content-Type application/json) merged into lpr_config.json
     GET  /captures/<day>/<id>.jpg   plate picture of an event (media.thumbnail_url)
@@ -68,6 +69,10 @@ STORE = EventStore(ROOT)              # tests point these at a temp folder
 CONFIG_FILE = CONFIG_PATH
 CONFIG, CONFIG_LOCK = load_config(CONFIG_FILE), threading.Lock()
 DELIVERY = None                       # lpr_delivery.Delivery when LPR_EMIT_EVENTS is on (main / tests)
+# Network camera robustness: OpenCV/FFmpeg open + read timeouts (a stalled camera can't freeze the
+# loop), and the wait before each reconnect attempt after the signal drops (then every 15 s).
+CAPTURE_TIMEOUT_MS = 5000
+RECONNECT_DELAYS = (1, 2, 4, 8, 15)
 # Browser sources: (camera name in the event, linked). A demo or a local file never gets NX bookmarks.
 SOURCES = {"sim": ("Drive-by demo", False), "video": ("Video file", False), "webcam": ("Webcam", False)}
 
@@ -79,6 +84,33 @@ class Session:
         self.events = []
         self.stop = False  # set when a new /stream replaces this one
         self.source, self.camera_name, self.linked = "sim", "Drive-by demo", False
+        self.gen = 0  # bumped by each /stream on this session; an older loop sees it and stops
+        self.camera = None  # network camera signal state (stream()), shown by the UI
+
+
+def open_capture(src):
+    """A capture with open/read timeouts (tests replace this)."""
+    try:
+        return cv2.VideoCapture(src, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, CAPTURE_TIMEOUT_MS,
+                                                      cv2.CAP_PROP_READ_TIMEOUT_MSEC, CAPTURE_TIMEOUT_MS])
+    except (cv2.error, TypeError):
+        return cv2.VideoCapture(src)
+
+
+def lost_frame(last, attempt, lost_at):
+    """What the viewer sees while the camera is down: the last picture dimmed, with plain words."""
+    img = (last * 0.25).astype(np.uint8) if last is not None else np.full((540, 960, 3), 24, np.uint8)
+    h, w = img.shape[:2]
+    scale = max(0.6, w / 1100)
+    lines = [("CAMERA SIGNAL LOST", 1.4 * scale, (80, 90, 255), 3),
+             (f"Reconnecting automatically (attempt {attempt})", 0.8 * scale, (235, 235, 235), 2),
+             (f"Lost at {time.strftime('%H:%M:%S', time.localtime(lost_at))}", 0.7 * scale, (190, 190, 190), 2)]
+    y = h // 2 - int(40 * scale)
+    for text, size, color, thick in lines:
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, size, thick)
+        cv2.putText(img, text, ((w - tw) // 2, y), cv2.FONT_HERSHEY_SIMPLEX, size, color, thick, cv2.LINE_AA)
+        y += th + int(26 * scale)
+    return img
 
 
 def set_source(sess, q):
@@ -316,7 +348,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/events":
             sess = get_session(q.get("session", ["default"])[0])
             since = fnum(q, "since", 0, int)
-            return self.send_json({"events": sess.events[since:], "next": len(sess.events)})
+            cam = dict(sess.camera) if sess.camera else None
+            if cam:
+                cam["last_frame_age"] = round(time.time() - cam.pop("last_frame"), 1)
+            return self.send_json({"events": sess.events[since:], "next": len(sess.events), "camera": cam})
         if url.path == "/stream":
             return self.stream(q)
         self.send_json({"error": "not found"}, 404)
@@ -364,18 +399,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "not found"}, 404)
 
     def stream(self, q):
+        """MJPEG of an RTSP/HTTP camera or a video file, plates marked. A live camera that drops is
+        reconnected automatically (RECONNECT_DELAYS) while the viewer sees a "signal lost" picture;
+        `resume=1` re-attaches a viewer to the same session (tracker and log kept)."""
         src = q.get("src", [""])[0].strip()
         sid = q.get("session", ["default"])[0]
         every = max(1, fnum(q, "every", 1, int))
-        cap = cv2.VideoCapture(src)
-        if not src or not cap.isOpened():
+        resume = q.get("resume", ["0"])[0] == "1"
+        cap = open_capture(src) if src else None
+        if cap is None or not cap.isOpened():
             return self.send_json({"error": f"cannot open source: {src}"}, 400)
-        sess = get_session(sid, fresh=True)
+        sess = get_session(sid, fresh=not resume)
+        sess.gen += 1
+        gen = sess.gen
         fps = cap.get(cv2.CAP_PROP_FPS) or 25
         live = "://" in src
         with CONFIG_LOCK:
             sess.source, sess.linked = ("camera", True) if live else ("video", False)
             sess.camera_name = CONFIG["camera_name"] if live else "Video file"
+        now = time.time()
+        cam = sess.camera if resume and sess.camera else {"drops": 0, "outages": []}
+        cam.update(state="live", since=now, attempt=0, last_frame=now, live=live)
+        sess.camera = cam
         t0 = time.monotonic()
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -383,29 +428,68 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        n, t = 0, 0.0
+
+        def send(img):
+            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                             + str(len(buf)).encode() + b"\r\n\r\n" + buf.tobytes() + b"\r\n")
+            self.wfile.flush()
+
+        running = lambda: not sess.stop and sess.gen == gen  # noqa: E731
+        n, t, last = 0, 0.0, None
         try:
-            while not sess.stop:
+            while running():
                 ok, frame = cap.read()
                 if not ok:
-                    break
+                    if not live:
+                        break  # end of a video file
+                    # --- the camera dropped: report plates in view, show it, reconnect -------------
+                    lost_at = time.time()
+                    cam.update(state="reconnecting", since=lost_at, attempt=0, drops=cam["drops"] + 1)
+                    print(f"[!] Camera signal lost at {time.strftime('%H:%M:%S')}; reconnecting automatically")
+                    with sess.lock:
+                        stamp(sess, sess.tracker.flush(time.monotonic() - t0))
+                    cap.release()
+                    cap = None
+                    while running() and cap is None:
+                        cam["attempt"] += 1
+                        wait_until = time.monotonic() + RECONNECT_DELAYS[min(cam["attempt"] - 1, len(RECONNECT_DELAYS) - 1)]
+                        while running() and time.monotonic() < wait_until:
+                            send(lost_frame(last, cam["attempt"], lost_at))  # also notices a viewer that left
+                            time.sleep(min(1.0, max(0.05, wait_until - time.monotonic())))
+                        if not running():
+                            break
+                        c = open_capture(src)
+                        if c.isOpened():
+                            cap = c
+                        else:
+                            c.release()
+                    if cap is None:
+                        break
+                    back = time.time()
+                    cam["outages"] = (cam["outages"] + [{"lost": round(lost_at, 1), "back": round(back, 1)}])[-20:]
+                    cam.update(state="live", since=back, attempt=0, last_frame=back)
+                    print(f"[*] Camera back at {time.strftime('%H:%M:%S')} after {back - lost_at:.0f} s")
+                    continue
+                cam["last_frame"] = time.time()
                 n += 1
                 if n % every:
                     continue
                 t = time.monotonic() - t0 if live else n / fps
+                last = frame
                 results, _, _ = run_frame(frame, {**q, "t": [str(t)]}, sess)
-                frame = annotate(frame, results, fnum(q, "ocr_conf", 0.95))
-                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                                 + str(len(buf)).encode() + b"\r\n\r\n" + buf.tobytes() + b"\r\n")
+                send(annotate(frame, results, fnum(q, "ocr_conf", 0.95)))
                 if not live:  # pace file playback to roughly real time
                     time.sleep(max(0.0, n / fps - (time.monotonic() - t0)))
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass  # the viewer left
         finally:
-            cap.release()
-            with sess.lock:  # plates still in view when the stream ends or the viewer disconnects
-                stamp(sess, sess.tracker.flush(t))
+            if cap is not None:
+                cap.release()
+            if sess.gen == gen:
+                cam["state"] = "ended"
+                with sess.lock:  # plates still in view when the stream ends or the viewer disconnects
+                    stamp(sess, sess.tracker.flush(t if not live else time.monotonic() - t0))
 
 
 class Server(ThreadingHTTPServer):
