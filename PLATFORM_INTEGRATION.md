@@ -88,7 +88,7 @@ start from the track's first sighting minus ~2 s lead, not from `epoch`.
 
 ## Phased plan
 
-**Phase 1: offline, start now (no NX, no DB)**
+**Phase 1: offline, start now (no NX, no DB)** - **DONE 2026-11-24**, see "Phase 1 status" below.
 1. `lpr_events.py`: pure builder like `si_events.py` (envelope, reason codes, severity, `actions_for`, text cleaning).
 2. `lpr_config.json`: `camera_id` (empty = no bookmark action), camera name, site, per-kind actions (sound voice/tone/off, bookmark, escalate + recipients).
 3. Tracker: add first-seen time to events.
@@ -110,8 +110,28 @@ start from the track's first sighting minus ~2 s lead, not from `epoch`.
 
 **Phase 4: client camera.** Swap the camera id; spend the effort on accuracy (night/IR, angles, thresholds).
 
+## Phase 1 status (2026-11-24)
+
+| Step | Where | Notes |
+|---|---|---|
+| 1 builder | `lpr_events.py` | `build_plate_event`, `actions_for`, `clean_config`, `_clean_text`/`_uuid_or_none` as SI. Unreadable events: `subject.plate` null, `context.best_guess`. |
+| 2 config | `lpr_config.json` via `lpr_store.load_config/save_config` | gitignored; created on first save from the UI. Keys: camera_id, camera_name, camera_label (spoken), site, watchlist, muted, email_group_minutes, captures_keep_days, actions.{plate_read,plate_watchlist_hit,plate_unreadable}.{sound,bookmark,escalate}. |
+| 3 first seen | `PlateTracker` events get `first_seen` / `last_seen` | `lpr_events.wall_times` converts with the emit time (live sources); `lpr_demo.py` uses processing start + video time for files. `timestamp` = first sighting. |
+| 4 watchlist | server-side (`/api/config`), decided in `reason_for` | browser only edits it; old localStorage lists are migrated once. |
+| 5 captures | `captures/<local day>/<event_id>.jpg`, served at `/captures/...` | whitelist path check; pruned daily after `captures_keep_days` (30). |
+| 6 JSONL + UI | `events/<local day>.jsonl` always; `--events` file too (CLI) | web log entry -> details dialog with the envelope; JSON export = envelopes. |
+| 7 tests | `tests/` (33, unittest) | each kind with / without camera id / unlinked source, bookmark timing, cleaning, store, tracker times, samples, drive-by, web API, CLI on a video file. |
+
+Decisions made in Phase 1 (check with the platform owners in Phase 2):
+- **Only a live network camera is "linked"** (gets `camera.id`, so bookmarks). Drive-by demo, webcam and video files always have `camera.id: null`; `context.source` says which (sim / webcam / video / camera). Demo events are still written to `events/*.jsonl`; Phase 2 should probably deliver only `source == "camera"` events.
+- Bookmark window = first sighting - 2 s to last sighting + 2 s, min 8 s, max 120 s (SI uses fixed 8 s).
+- `plate_unreadable` is suppressed when the same best guess was logged or flagged within the repeat window (car entering/leaving gives partial plates).
+- Tones: `watchlist` (hit) and `notice` (others), existing ZD ids, because Post-Processing only accepts tones from tones.py. LPR-specific tones need a change there.
+- No rate limit on `plate_read` bookmarks yet (off by default). If a site turns them on, add a per-camera gap like ZD's `ROLE_BOOKMARK_CAMERA_GAP_MINUTES`.
+- Escalation emails copy SI's structure (group key = camera id or name, `urgent` true for watchlist hits).
+
 ## Open items / risks
 - Get the `post-processing` repo + DB migration from its owner (the only external blocker).
 - NX licensing: written permission before NX-model output goes into NX bookmarks or a client system.
 - Joining the platform ends "standalone offline": LPR then runs on the box with Postgres, VisionSync and NX.
-- This folder is not a git repo. `git init` and commit the demo-ready state before Phase 1.
+- ~~This folder is not a git repo~~: `git init` + baseline commit done 2026-11-24 (vendor/, offline/, .venv/, captures/, events/, lpr_config.json ignored).

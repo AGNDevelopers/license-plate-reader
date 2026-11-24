@@ -17,9 +17,16 @@ Endpoints
     POST /api/flush?session=&t= report plates still being tracked (end of video)
     GET  /stream?src=&session=  MJPEG of an RTSP URL / video file, annotated server-side
     GET  /api/events?session=&since=N   events produced by a /stream session
+    GET  /api/config            camera name, site, linked or not, watchlist
+    POST /api/config            JSON body (Content-Type application/json) merged into lpr_config.json
+    GET  /captures/<day>/<id>.jpg   plate picture of an event (media.thumbnail_url)
+
+Every plate event is also an envelope in the platform's event format (lpr_events.py), with its
+picture in captures/ and a line in events/<day>.jsonl (lpr_store.py). Sessions say their `source`
+(sim | video | webcam; /stream = camera): only a live network camera is "linked", i.e. gets the
+configured NX camera id and so bookmark actions.
 """
 import argparse
-import base64
 import json
 import sys
 import threading
@@ -33,7 +40,9 @@ import numpy as np
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
-from lpr_demo import PlateReader, PlateTracker, annotate  # noqa: E402
+from lpr_demo import PlateReader, PlateTracker, annotate, crop_b64  # noqa: E402
+from lpr_events import clean_config, wall_times  # noqa: E402
+from lpr_store import CONFIG_PATH, EventStore, load_config, save_config  # noqa: E402
 
 SAMPLES = ROOT / "samples"
 WEB = ROOT / "web"
@@ -43,6 +52,12 @@ ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; chars
                ".woff2": "font/woff2"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
 MAX_BODY = 20 * 1024 * 1024
+MAX_CONFIG_BODY = 1024 * 1024
+STORE = EventStore(ROOT)              # tests point these at a temp folder
+CONFIG_FILE = CONFIG_PATH
+CONFIG, CONFIG_LOCK = load_config(CONFIG_FILE), threading.Lock()
+# Browser sources: (camera name in the event, linked). A demo or a local file never gets NX bookmarks.
+SOURCES = {"sim": ("Drive-by demo", False), "video": ("Video file", False), "webcam": ("Webcam", False)}
 
 
 class Session:
@@ -51,6 +66,14 @@ class Session:
         self.tracker = PlateTracker(report_unread=True)  # UI lists "plate unreadable" vehicles for manual checks
         self.events = []
         self.stop = False  # set when a new /stream replaces this one
+        self.source, self.camera_name, self.linked = "sim", "Drive-by demo", False
+
+
+def set_source(sess, q):
+    src = q.get("source", [None])[0]
+    if src in SOURCES:
+        sess.source = src
+        sess.camera_name, sess.linked = SOURCES[src]
 
 
 SESSIONS, SESSIONS_LOCK = {}, threading.Lock()
@@ -72,16 +95,6 @@ def fnum(q, key, default, cast=float):
         return default
 
 
-def crop_b64(img, box, pad=4):
-    x1, y1, x2, y2 = box
-    h, w = img.shape[:2]
-    crop = img[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
-    if crop.size == 0:
-        return None
-    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
-    return "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None
-
-
 def run_frame(img, q, sess):
     """Detect + read + (optionally) track one frame. Returns (results, events, ms)."""
     det_conf = fnum(q, "det_conf", 0.5)
@@ -98,6 +111,7 @@ def run_frame(img, q, sess):
     if sess is not None:
         with sess.lock:
             configure(sess.tracker, q)
+            set_source(sess, q)
             events = stamp(sess, sess.tracker.update(results, fnum(q, "t", time.monotonic())))
     for r in results:
         r.pop("probs", None)  # numpy array, not JSON-able
@@ -113,13 +127,55 @@ def configure(tr, q):
 
 
 def stamp(sess, events):
+    """Add wall-clock times and the platform envelope to new tracker events (picture saved, envelope
+    logged). The UI keeps using the flat fields; `envelope` is what the platform will receive.
+    Times are the first sighting, as on the NX timeline."""
     now = time.time()
+    with CONFIG_LOCK:
+        config = CONFIG
     for ev in events:
-        ev["wall"] = time.strftime("%H:%M:%S", time.localtime(now))
-        ev["date"] = time.strftime("%Y-%m-%d", time.localtime(now))
-        ev["epoch"] = round(now, 3)
+        first_ms, last_ms = wall_times(ev, now * 1000)
+        env = STORE.record(ev, config, first_seen_ms=first_ms, last_seen_ms=last_ms, linked=sess.linked,
+                           source=sess.source, camera_name=sess.camera_name, now_ms=now * 1000)
+        ev["wall"] = time.strftime("%H:%M:%S", time.localtime(first_ms / 1000))
+        ev["date"] = time.strftime("%Y-%m-%d", time.localtime(first_ms / 1000))
+        ev["epoch"] = round(first_ms / 1000, 3)
+        ev["reason"] = env["reason_code"]
+        ev["thumb"] = env["media"]["thumbnail_url"]
+        ev["envelope"] = env
     sess.events.extend(events)
     return events
+
+
+def public_config():
+    with CONFIG_LOCK:
+        c = CONFIG
+        return {"camera_name": c["camera_name"], "camera_label": c["camera_label"], "site": c["site"],
+                "linked": bool(c["camera_id"]), "camera_id": c["camera_id"], "watchlist": c["watchlist"],
+                "captures_keep_days": c["captures_keep_days"]}
+
+
+def update_config(changes):
+    """Merge top-level keys into the config, clean, save to lpr_config.json; used from the next event."""
+    global CONFIG
+    with CONFIG_LOCK:
+        CONFIG = clean_config({**CONFIG, **{k: v for k, v in changes.items() if k in CONFIG}})
+        try:
+            save_config(CONFIG, CONFIG_FILE)
+        except OSError as e:
+            print(f"could not save {CONFIG_FILE}: {e}", file=sys.stderr)
+        return CONFIG
+
+
+def prune_loop():
+    """Delete old plate pictures at start-up and then daily (config captures_keep_days)."""
+    while True:
+        with CONFIG_LOCK:
+            keep = CONFIG["captures_keep_days"]
+        removed = STORE.prune(keep)
+        if removed:
+            print(f"removed plate pictures older than {keep} days: {', '.join(removed)}")
+        time.sleep(24 * 3600)
 
 
 def list_samples():
@@ -182,6 +238,11 @@ class Handler(BaseHTTPRequestHandler):
             if name in allowed:
                 return self.send_file(SAMPLES / name, "image/jpeg" if name.lower().endswith(("jpg", "jpeg")) else "image/png")
             return self.send_json({"error": "not found"}, 404)
+        if url.path == "/api/config":
+            return self.send_json(public_config())
+        if url.path.startswith("/captures/"):
+            p = STORE.capture_path(unquote(url.path))
+            return self.send_file(p, "image/jpeg") if p else self.send_json({"error": "not found"}, 404)
         if url.path == "/api/events":
             sess = get_session(q.get("session", ["default"])[0])
             since = fnum(q, "since", 0, int)
@@ -201,8 +262,25 @@ class Handler(BaseHTTPRequestHandler):
             sess = get_session(sid or "default")
             with sess.lock:
                 configure(sess.tracker, q)
+                set_source(sess, q)
                 events = stamp(sess, sess.tracker.flush(fnum(q, "t", time.monotonic())))
             return self.send_json({"events": events})
+        if url.path == "/api/config":
+            # JSON only: a cross-site page can't send that without a CORS preflight, which this server
+            # never answers, so other websites can't change the watchlist or the camera link.
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self.send_json({"error": "Content-Type must be application/json"}, 415)
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= MAX_CONFIG_BODY:
+                return self.send_json({"error": "empty or too large body"}, 400)
+            try:
+                body = json.loads(self.rfile.read(n))
+            except ValueError:
+                return self.send_json({"error": "invalid JSON"}, 400)
+            if not isinstance(body, dict):
+                return self.send_json({"error": "expected a JSON object"}, 400)
+            update_config(body)
+            return self.send_json(public_config())
         if url.path == "/api/detect":
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= MAX_BODY:
@@ -225,6 +303,9 @@ class Handler(BaseHTTPRequestHandler):
         sess = get_session(sid, fresh=True)
         fps = cap.get(cv2.CAP_PROP_FPS) or 25
         live = "://" in src
+        with CONFIG_LOCK:
+            sess.source, sess.linked = ("camera", True) if live else ("video", False)
+            sess.camera_name = CONFIG["camera_name"] if live else "Video file"
         t0 = time.monotonic()
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -257,6 +338,18 @@ class Handler(BaseHTTPRequestHandler):
                 stamp(sess, sess.tracker.flush(t))
 
 
+class Server(ThreadingHTTPServer):
+    """Claims the port exclusively. Python's default SO_REUSEADDR on Windows lets a second copy bind
+    the same port and silently answer instead of the first (seen 2026-11-24 with two start-ups)."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to expose on the LAN")
@@ -264,8 +357,12 @@ def main():
     ap.add_argument("--open", action="store_true", help="open the page in the default browser once ready")
     a = ap.parse_args()
     PlateReader()  # load models before the first request
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
     url = f"http://{'127.0.0.1' if a.host == '0.0.0.0' else a.host}:{a.port}"
+    try:
+        srv = Server((a.host, a.port), Handler)
+    except OSError:
+        sys.exit(f"Port {a.port} is already in use: the Plate Reader may already be running at {url}")
+    threading.Thread(target=prune_loop, daemon=True).start()
     print(f"LPR demo UI: {url}  (Ctrl+C to stop)")
     if a.open:
         import webbrowser

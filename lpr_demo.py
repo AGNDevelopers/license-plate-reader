@@ -3,9 +3,14 @@
 Usage:
     python lpr_demo.py <image|video|rtsp-url> [--out annotated.(jpg|mp4)] [--show] [--events plates.jsonl]
 
-Video/RTSP: each plate is reported once as a JSON line (tracking + vote + TTL de-dup).
+Video/RTSP: each plate is reported once (tracking + vote + TTL de-dup) as one JSON line in the
+platform's event envelope (lpr_events.py): plate_read, plate_watchlist_hit (watchlist in
+lpr_config.json) or plate_unreadable. Pictures go to captures/, every envelope also to
+events/<day>.jsonl (lpr_store.py). Only an RTSP/HTTP source is "linked" to the configured NX camera id.
+For a video file, event times are the processing start plus the video time.
 """
 import argparse
+import base64
 import json
 import sys
 import time
@@ -160,7 +165,7 @@ class PlateTracker:
             return
         self.last_reported[text] = t
         b = tr["best_r"]
-        ev = {"time": round(t, 2), "plate": text, "ocr_conf": round(conf, 3), "track": tr["id"],
+        ev = {"time": round(t, 2), "first_seen": round(tr["first"], 2), "last_seen": round(tr["last"], 2), "plate": text, "ocr_conf": round(conf, 3), "track": tr["id"],
               "votes": votes, "reads": tr["good"] if self.report == "best" else tr["n"], "box": list(b["box"])}
         if "crop" in b:  # set by callers that want a thumbnail of the best read
             ev["crop"] = b["crop"]
@@ -188,7 +193,7 @@ class PlateTracker:
                 return
             if guess:
                 self.last_unread[guess] = t
-            ev = {"time": round(t, 2), "plate": b["text"], "ocr_conf": round(float(b["ocr_conf"]), 3),
+            ev = {"time": round(t, 2), "first_seen": round(tr["first"], 2), "last_seen": round(tr["last"], 2), "plate": b["text"], "ocr_conf": round(float(b["ocr_conf"]), 3),
                   "track": tr["id"], "votes": 0, "reads": tr["n"], "box": list(b["box"]), "unread": True}
             if "crop" in b:
                 ev["crop"] = b["crop"]
@@ -253,6 +258,17 @@ class PlateTracker:
         return events
 
 
+def crop_b64(img, box, pad=4):
+    """The plate area as a 'data:image/jpeg;base64,...' URL (thumbnails, saved captures)."""
+    x1, y1, x2, y2 = box
+    h, w = img.shape[:2]
+    crop = img[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
+    if crop.size == 0:
+        return None
+    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None
+
+
 def annotate(frame, results, ocr_conf):
     for r in results:
         x1, y1, x2, y2 = r["box"]
@@ -277,7 +293,9 @@ def main():
     ap.add_argument("--report", choices=["best", "first"], default="best",
                     help="best: averaged reading when the car leaves (accurate); first: first agreeing reads (fast)")
     ap.add_argument("--ttl", type=float, default=60.0, help="seconds before the same plate is reported again")
-    ap.add_argument("--events", help="append plate events as JSON lines to this file")
+    ap.add_argument("--events", help="also append the event envelopes as JSON lines to this file")
+    ap.add_argument("--config", help="lpr_config.json (camera id/name, site, watchlist, actions); default: next to this script")
+    ap.add_argument("--store", help="folder for captures/ and events/ (default: next to this script)")
     a = ap.parse_args()
 
     reader = PlateReader(a.det_conf, a.ocr_conf, letterbox=not a.no_letterbox)
@@ -302,13 +320,28 @@ def main():
     fps = cap.get(cv2.CAP_PROP_FPS) or 25
     live = "://" in a.source
     t0 = time.monotonic()
-    tracker = PlateTracker(a.ocr_conf, min_votes=a.min_votes, ttl=a.ttl, report=a.report)
+    tracker = PlateTracker(a.ocr_conf, min_votes=a.min_votes, ttl=a.ttl, report=a.report, report_unread=True)
     events_f = open(a.events, "a", encoding="utf-8") if a.events else None
+    sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script folder off sys.path
+    from lpr_events import wall_times
+    from lpr_store import CONFIG_PATH, EventStore, load_config
+    config = load_config(a.config or CONFIG_PATH)
+    store = EventStore(a.store or Path(__file__).parent)
+    start_ms = time.time() * 1000
 
     def emit(events, frame_no):
         for ev in events:
             ev["frame"] = frame_no
-            line = json.dumps(ev)
+            now_ms = time.time() * 1000
+            if live:
+                first_ms, last_ms = wall_times(ev, now_ms)
+            else:  # a file has no clock of its own: processing start + video time
+                first_ms = start_ms + ev["first_seen"] * 1000
+                last_ms = start_ms + ev["last_seen"] * 1000
+            env = store.record(ev, config, first_seen_ms=first_ms, last_seen_ms=last_ms, linked=live,
+                               source="camera" if live else "video", camera_name=None if live else "Video file",
+                               now_ms=now_ms)
+            line = json.dumps(env)
             print(line, flush=True)
             if events_f:
                 events_f.write(line + "\n")
@@ -324,6 +357,8 @@ def main():
             continue
         t = time.monotonic() - t0 if live else n / fps  # seconds; video time for files
         results = reader.process(frame)
+        for r in results:  # before annotate() draws on the frame
+            r["crop"] = crop_b64(frame, r["box"])
         emit(tracker.update(results, t), n)
         frame = annotate(frame, results, a.ocr_conf)
         if a.out and writer is None:
