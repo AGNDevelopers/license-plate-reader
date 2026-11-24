@@ -1,0 +1,11 @@
+# environment / third-party (re-creatable; vendor holds NX "all rights reserved" models)
+.venv/
+vendor/
+offline/
+__pycache__/
+*.pyc
+# generated at runtime
+outputs/
+captures/
+events/
+lpr_config.json

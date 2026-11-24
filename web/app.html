@@ -1,0 +1,957 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plate Reader</title>
+<link rel="stylesheet" href="/assets/base.css">
+<style>
+/* Tool: source tabs on top, workspace (viewer) left, activity + plate log right. */
+.tool { padding-block: 22px 40px; display: grid; gap: 18px; }
+
+/* source tabs: compact light tiles */
+.modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 820px) { .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mode { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r-sm); border: 0;
+  cursor: pointer; text-align: left; color: var(--tile-ink); background: linear-gradient(180deg, var(--tile-top), var(--tile-bot));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 4px 14px rgba(0,0,0,.25); opacity: .78; transition: opacity .15s; }
+.mode:hover { opacity: 1; }
+.mode svg { width: 28px; height: 28px; flex: none; }
+.mode span { display: grid; gap: 1px; min-width: 0; }
+.mode b { font: 700 12px/1.2 var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .02em; }
+.mode small { color: var(--tile-muted); font-size: 12px; line-height: 1.3; }
+.mode[aria-selected="true"] { opacity: 1; box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 0 0 3px var(--steel-hi), 0 8px 20px rgba(0,0,0,.3); }
+@media (max-width: 520px) { .mode small { display: none; } .mode { padding: 10px 12px; } .mode svg { width: 22px; height: 22px; } }
+
+/* workspace */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
+@media (max-width: 940px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+.view { display: none; padding: 18px; gap: 16px; grid-template-columns: minmax(0, 1fr); } .view.active { display: grid; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bar .hint { color: var(--muted); font-size: 14px; margin-right: auto; }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.seg button { border: 0; background: none; padding: 7px 12px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { color: var(--text); background: var(--panel-2); }
+.seg button.on { background: var(--steel); color: #fff; }
+
+.stage { position: relative; background: var(--stage); border-radius: 8px; overflow: hidden; min-height: 300px; display: grid; place-items: center; border: 1px solid #000; }
+.stage canvas, .stage img.feed { display: block; width: 100%; height: auto; max-height: 64vh; object-fit: contain; }
+.stage .empty { color: #8d97a2; text-align: center; padding: 48px 24px; display: grid; gap: 8px; max-width: 440px; justify-items: center; }
+.stage .empty svg { width: 40px; height: 40px; color: var(--steel-hi); opacity: .8; }
+.stage .empty b { color: #e8ecf0; font: 700 15px var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .03em; }
+.stage.drop { outline: 2px dashed var(--steel-hi); outline-offset: -10px; }
+.live { position: absolute; top: 12px; left: 12px; display: inline-flex; align-items: center; gap: 7px; background: rgba(0,0,0,.6);
+  color: #fff; font-size: 12px; padding: 5px 10px; border-radius: 4px; pointer-events: none; border: 1px solid rgba(255,255,255,.12); }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ff5a4f; }
+.live.paused::before { background: #9aa3b0; }
+.inset { position: absolute; right: 12px; bottom: 12px; width: 24%; min-width: 120px; border-radius: 6px; overflow: hidden;
+  border: 1px solid rgba(255,255,255,.25); background: #000; }
+.inset canvas, .inset video { display: block; width: 100%; height: auto; }
+.inset span { position: absolute; top: 5px; left: 7px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
+
+.strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.thumb { flex: 0 0 112px; border: 2px solid transparent; border-radius: 6px; padding: 0; overflow: hidden; cursor: pointer; background: var(--panel-2); }
+.thumb img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; opacity: .85; transition: opacity .15s; }
+.thumb:hover img, .thumb.sel img { opacity: 1; }
+.thumb.sel { border-color: var(--steel-hi); }
+
+.result { display: grid; gap: 8px; }
+.result-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; background: var(--bg-2);
+  border: 1px solid var(--line-soft); border-radius: 8px; }
+.result-row img { height: 32px; border-radius: 3px; }
+.result-row .expected { color: var(--muted); font-size: 13px; }
+.summary { font: 700 16px var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .02em; padding: 4px 0; }
+.summary span { color: var(--muted); font: 400 13.5px var(--f-body); text-transform: none; letter-spacing: 0; margin-left: 8px; }
+.muted { color: var(--muted); font-size: 13.5px; }
+
+details.tune summary { cursor: pointer; color: var(--muted); font-size: 13.5px; width: max-content; }
+details.tune summary:hover { color: var(--text); }
+.sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 22px; padding-top: 14px; }
+
+.field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-size: 14px; }
+.field output { color: var(--steel-hi); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--steel-hi); margin: 2px 0 0; }
+.field small { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.field select, select.btn { padding: 8px 10px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg-2); }
+.field select { grid-column: 1 / -1; }
+
+.url { flex: 1 1 280px; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-2); }
+.url::placeholder { color: #6b747e; }
+.alert { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
+
+/* right column */
+.side { display: grid; gap: 16px; position: sticky; top: 78px; min-width: 0; }
+@media (max-width: 940px) { .side { position: static; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; } }
+.panel { padding: 18px; display: grid; gap: 14px; }
+.panel-head { display: flex; align-items: center; gap: 8px; }
+.panel-head h2 { margin: 0; font: 800 14px var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .03em; }
+.panel-head .sub { margin-left: auto; color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.panel-head .sub.on { color: var(--good); }
+.panel-head .sub.on::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.count { background: var(--steel); color: #fff; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.panel-head .actions { margin-left: auto; display: flex; }
+
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; display: grid; gap: 1px; }
+.tile b { font: 700 22px/1.2 var(--f-display); font-stretch: 112%; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 12px; }
+.tile.lead { background: linear-gradient(160deg, rgba(108,147,186,.28), rgba(77,115,152,.08)); border-color: rgba(108,147,186,.4); }
+.reads { display: grid; gap: 7px; }
+.reads-label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.reads-label b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter { height: 6px; border-radius: 3px; background: var(--warn-soft); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--good); transition: width .4s ease; }
+.meter.none { background: var(--panel-2); }
+
+#feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+#feed li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px;
+  background: var(--bg-2); border: 1px solid var(--line-soft); border-left: 3px solid var(--steel-hi); border-radius: 6px; animation: pop .35s ease; }
+#feed li img { width: 72px; height: 40px; object-fit: cover; border-radius: 4px; background: var(--panel-2); }
+#feed .meta { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 1px 10px; }
+#feed .meta span { white-space: nowrap; }
+#feed .meta .sure { color: var(--good); font-weight: 600; }
+#feed .emptyfeed { display: block; background: none; color: var(--muted); font-size: 13.5px; text-align: center; padding: 26px 8px;
+  border: 1px dashed var(--line); }
+@keyframes pop { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #feed li { animation: none; } .meter span { transition: none; } }
+
+/* settings dialog */
+dialog { border: 1px solid var(--line); padding: 0; border-radius: var(--r); background: var(--panel); color: var(--text);
+  width: min(460px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+dialog::backdrop { background: rgba(8, 10, 13, .6); backdrop-filter: blur(2px); }
+.dlg { padding: 22px; display: grid; gap: 18px; }
+.dlg-head { display: flex; align-items: center; }
+.dlg-head h2 { margin: 0; font: 800 18px var(--f-display); font-stretch: 125%; text-transform: uppercase; }
+.dlg-head .btn { margin-left: auto; }
+.dlg .note { color: var(--muted); font-size: 12.5px; margin: 0; border-top: 1px solid var(--line); padding-top: 14px; }
+
+.dlg-foot { display: flex; align-items: center; gap: 10px; }
+.dlg-foot .muted { margin-left: auto; font-size: 12.5px; }
+.dlg { max-height: calc(100vh - 40px); overflow: auto; }
+fieldset.opt { border: 0; margin: 0; padding: 0; display: grid; gap: 7px; min-width: 0; }
+fieldset.opt legend { padding: 0; margin-bottom: 7px; font-size: 14px; }
+fieldset.opt small, .field small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.seg { display: flex; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 3px; gap: 3px; }
+.seg label { flex: 1; position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: block; text-align: center; padding: 7px 8px; border-radius: 4px; font-size: 13.5px; color: var(--muted); }
+.seg input:checked + span { background: var(--steel); color: #fff; font-weight: 500; }
+.seg input:focus-visible + span { outline: 2px solid var(--steel-hi); outline-offset: 1px; }
+.seg.custom input:checked + span { background: var(--panel-2); color: var(--text); }
+.field textarea { grid-column: 1 / -1; resize: vertical; padding: 8px 10px; border-radius: var(--r-sm); border: 1px solid var(--line);
+  background: var(--bg-2); font: 600 14px/1.5 var(--f-plate); letter-spacing: 1px; text-transform: uppercase; }
+.field textarea::placeholder { font: 400 13.5px var(--f-body); letter-spacing: 0; text-transform: none; color: #6b747e; }
+.check { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); cursor: pointer; }
+.check input { accent-color: var(--steel-hi); margin: 0; }
+details.adv { border-top: 1px solid var(--line); padding-top: 14px; }
+details.adv summary, details.perf summary { cursor: pointer; color: var(--muted); font-size: 13.5px; width: max-content; }
+details.adv summary:hover, details.perf summary:hover { color: var(--text); }
+.adv-body { display: grid; gap: 16px; padding-top: 14px; }
+
+/* activity extras */
+.tile.warn b { color: var(--warn); }
+#st-last { font-size: 18px; line-height: 1.5; }
+.hourly { display: grid; gap: 6px; }
+.bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; align-items: end; height: 46px; }
+.bars span { display: block; background: var(--steel); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .9; }
+.bars span.zero { background: var(--line-soft); }
+.bars-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+details.perf { border-top: 1px solid var(--line-soft); padding-top: 12px; display: grid; gap: 10px; }
+details.perf[open] summary { margin-bottom: 10px; }
+.perf-grid { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.perf-grid b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.alertbar { background: rgba(229, 83, 75, .16); color: #ff8a80; border: 1px solid rgba(229, 83, 75, .45); border-radius: 8px;
+  padding: 10px 12px; font-size: 13px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-width: 0; }
+.alertbar .al-title { grid-column: 1 / 3; font-weight: 600; }
+.alertbar .plate { font-size: 13px; padding: 4px 7px 3px; }
+.alertbar .al-meta { min-width: 0; overflow-wrap: anywhere; }
+.alertbar button { grid-column: 3; grid-row: 1; color: inherit; }
+
+/* plate log extras */
+.search { flex: none; width: 100%; padding: 8px 12px; }
+#feed li.unread { border-left-color: var(--warn); }
+#feed li.watch { border-left-color: #e5534b; background: rgba(229, 83, 75, .08); }
+#feed .unread-label { font-weight: 600; color: var(--warn); font-size: 13.5px; }
+#feed .meta .flag { color: #ff8a80; font-weight: 600; }
+.menu { position: relative; }
+.menu summary { list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: var(--r-sm); padding: 4px; display: grid; min-width: 170px; box-shadow: 0 12px 30px rgba(0,0,0,.4); }
+.menu-pop .btn { justify-content: flex-start; color: var(--text); padding: 8px 10px; }
+
+@media (max-width: 560px) { .nav .status span:last-child { display: none; } }
+@media (max-width: 520px) { .view, .panel { padding: 14px; } .stage { min-height: 220px; } }
+</style>
+</head>
+<body>
+
+<header class="nav gutter">
+  <div class="inner">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
+    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app" aria-current="page">Reader</a></nav>
+    <div class="nav-end">
+      <div class="status" aria-live="polite"><span class="dot" id="srvDot"></span><span id="srvText">Starting…</span></div>
+      <button class="btn primary" id="settingsBtn" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+        Settings
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="gutter">
+  <div class="inner tool">
+    <nav class="modes" role="tablist" aria-label="Source">
+      <button class="mode tab" role="tab" data-view="samples" data-hash="photos" aria-selected="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+        <span><b>Photos</b><small>Sample or uploaded images</small></span></button>
+      <button class="mode tab" role="tab" data-view="sim" data-hash="drive-by" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r="1"/><circle cx="16.5" cy="13" r="1"/><path d="M10 13h4"/></svg>
+        <span><b>Drive-by demo</b><small>Simulated traffic</small></span></button>
+      <button class="mode tab" role="tab" data-view="video" data-hash="video" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>
+        <span><b>Video &amp; webcam</b><small>Clips or this computer</small></span></button>
+      <button class="mode tab" role="tab" data-view="stream" data-hash="camera" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l12-3.5 2 6.5L5 14.5z"/><path d="M17 8.5l3-1 .8 3-3 1"/><path d="M8 14l1 4H4"/><path d="M4 16v4"/></svg>
+        <span><b>Network camera</b><small>Live security cameras</small></span></button>
+    </nav>
+
+    <div class="layout">
+      <section class="card">
+        <!-- PHOTOS -->
+        <div class="view active" id="view-samples">
+          <div class="bar">
+            <span class="hint">Pick a photo, or drop your own onto the viewer.</span>
+            <label class="btn" for="upload">Upload photo</label>
+            <input type="file" id="upload" accept="image/*" hidden>
+            <button class="btn primary" id="runAll">Test all photos</button>
+          </div>
+          <div class="stage" id="sampleStage">
+            <div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h2M11 12h2M15 12h2"/></svg>
+              <b>Choose a photo</b><span>The plate is boxed and read in about a second.</span></div>
+          </div>
+          <div class="strip" id="gallery"></div>
+          <div class="result" id="sampleResults"></div>
+        </div>
+
+        <!-- DRIVE-BY -->
+        <div class="view" id="view-sim">
+          <div class="bar">
+            <button class="btn primary" id="simPlay">Start</button>
+            <button class="btn" id="simReset">Restart</button>
+            <span class="hint" style="margin-right:0;margin-left:auto">Conditions</span>
+            <div class="seg" id="presetSeg">
+              <button data-preset="day" class="on">Day</button>
+              <button data-preset="dusk">Dusk</button>
+              <button data-preset="night">Night</button>
+              <button data-preset="rough">Poor camera</button>
+            </div>
+          </div>
+          <div class="stage" id="simStage">
+            <canvas id="simOut" width="960" height="540"></canvas>
+            <div class="live paused" id="simBadge">Paused</div>
+            <div class="inset"><canvas id="simLive" width="960" height="540"></canvas><span>Camera view</span></div>
+          </div>
+          <details class="tune">
+            <summary>Adjust the scene</summary>
+            <div class="sliders">
+              <div class="field"><label for="c-dur">Time per car</label><output id="o-dur"></output><input type="range" id="c-dur" min="2" max="10" step="0.5" value="4"></div>
+              <div class="field"><label for="c-bri">Light</label><output id="o-bri"></output><input type="range" id="c-bri" min="0.15" max="1.4" step="0.05" value="1"></div>
+              <div class="field"><label for="c-blur">Blur</label><output id="o-blur"></output><input type="range" id="c-blur" min="0" max="6" step="0.25" value="0"></div>
+              <div class="field"><label for="c-noise">Grain</label><output id="o-noise"></output><input type="range" id="c-noise" min="0" max="0.6" step="0.02" value="0"></div>
+              <div class="field"><label for="c-tilt">Camera angle</label><output id="o-tilt"></output><input type="range" id="c-tilt" min="-20" max="20" step="1" value="0"></div>
+              <div class="field"><label for="c-dist">Distance</label><output id="o-dist"></output><input type="range" id="c-dist" min="0.4" max="1.2" step="0.05" value="1"></div>
+            </div>
+          </details>
+          <p class="muted" style="margin:0">Sample cars pass a virtual camera on a loop. Each car should appear once in the plate log.</p>
+        </div>
+
+        <!-- VIDEO / WEBCAM -->
+        <div class="view" id="view-video">
+          <div class="bar">
+            <span class="hint" id="videoName">Play a recording or use this computer's camera.</span>
+            <label class="btn" for="videoFile">Open video</label>
+            <input type="file" id="videoFile" accept="video/*" hidden>
+            <button class="btn" id="webcamBtn">Use webcam</button>
+            <select id="camSelect" class="btn" aria-label="Camera" hidden></select>
+            <button class="btn" id="videoStop" disabled>Stop</button>
+          </div>
+          <div class="alert" id="videoErr" hidden></div>
+          <div class="stage" id="videoStage">
+            <canvas id="videoOut" width="960" height="540" hidden></canvas>
+            <div class="empty" id="videoEmpty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>
+              <b>No video playing</b><span>Try a dashcam or security camera clip, or hold a plate up to your webcam.</span></div>
+            <div class="live" id="videoBadge" hidden></div>
+            <div class="inset" id="videoInset" hidden><video id="video" muted playsinline></video><span>Original</span></div>
+          </div>
+        </div>
+
+        <!-- NETWORK CAMERA -->
+        <div class="view" id="view-stream">
+          <div class="bar">
+            <label for="streamSrc" class="hint" style="flex-basis:100%;margin:0">Enter the address of a network camera.</label>
+            <input type="text" id="streamSrc" class="url" placeholder="rtsp://user:password@192.168.1.20:554/stream1" autocomplete="off" spellcheck="false">
+            <select id="c-every" class="btn" aria-label="How often to check">
+              <option value="1">Check every frame</option>
+              <option value="2" selected>Every 2nd frame</option>
+              <option value="5">Every 5th frame</option>
+              <option value="10">Every 10th frame</option>
+            </select>
+            <button class="btn primary" id="streamStart">Connect</button>
+            <button class="btn" id="streamStop" disabled>Stop</button>
+          </div>
+          <div class="alert" id="streamErr" hidden></div>
+          <div class="stage" id="streamStage">
+            <div class="empty" id="streamEmpty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l12-3.5 2 6.5L5 14.5z"/><path d="M8 14l1 4H4"/><path d="M4 16v4"/></svg>
+              <b>Not connected</b><span>Paste the camera's address above. It usually starts with rtsp:// and is in the camera's settings.</span></div>
+            <img class="feed" id="streamImg" alt="Live camera with plates marked" hidden>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card panel" aria-labelledby="actTitle">
+          <div class="panel-head"><h2 id="actTitle">Activity</h2><span class="sub" id="st-state">Not started</span></div>
+          <div class="alertbar" id="watchAlert" role="alert" hidden></div>
+          <div class="tiles">
+            <div class="tile lead" title="Vehicles whose plate was read and added to the log"><b id="st-events">0</b><span>Vehicles logged</span></div>
+            <div class="tile" title="How many different plates were logged. A car that comes back later is counted once here."><b id="st-unique">0</b><span id="st-unique-sub">Different plates</span></div>
+            <div class="tile" id="unreadTile" title="A vehicle was seen but its plate couldn't be read clearly. Check the picture in the log."><b id="st-unread">0</b><span>Need a manual check</span></div>
+            <div class="tile" title="When the most recent vehicle was logged"><b id="st-last">–</b><span id="st-last-sub">Last vehicle</span></div>
+          </div>
+          <div class="hourly">
+            <div class="reads-label"><span>Last 60 minutes</span><span id="st-hour">0 vehicles</span></div>
+            <div class="bars" id="bars" role="img" aria-label="No vehicles in the last hour"></div>
+            <div class="bars-axis"><span>60 min ago</span><span>now</span></div>
+          </div>
+          <details class="perf">
+            <summary>Reader performance</summary>
+            <div class="perf-grid">
+              <span>Frames checked</span><b id="st-frames">0</b>
+              <span>Frames per second</span><b id="st-fps">–</b>
+              <span>Time per frame</span><b id="st-ms">–</b>
+            </div>
+            <div class="reads">
+              <div class="reads-label"><span>Plate reads</span><span><b id="st-reads">0</b> clear · <b id="st-low">0</b> unclear</span></div>
+              <div class="meter none" role="img" id="readMeter" aria-label="No reads yet"><span id="readBar" style="width:0%"></span></div>
+            </div>
+          </details>
+        </section>
+
+        <section class="card panel" aria-labelledby="foundTitle">
+          <div class="panel-head">
+            <h2 id="foundTitle">Plate log</h2><span class="count" id="st-count">0</span>
+            <div class="actions">
+              <details class="menu" id="exportMenu"><summary class="btn ghost">Export</summary>
+                <div class="menu-pop">
+                  <button class="btn ghost" id="exportCsv">Spreadsheet (.csv)</button>
+                  <button class="btn ghost" id="exportBtn">Data file (.json)</button>
+                </div>
+              </details>
+              <button class="btn ghost" id="clearBtn">Clear</button>
+            </div>
+          </div>
+          <input type="search" id="logSearch" class="url search" placeholder="Find a plate" aria-label="Find a plate in the log" autocomplete="off" spellcheck="false">
+          <ul id="feed"><li class="emptyfeed">Plates appear here as vehicles are recognized.</li></ul>
+          <p class="muted" style="margin:0;font-size:12.5px">A plate is logged once it has been read clearly a few times: about 3 seconds in view, or when it leaves the frame.</p>
+        </section>
+      </aside>
+    </div>
+  </div>
+</main>
+
+<footer class="foot gutter">
+  <div class="inner">
+    <span>Plate Reader</span>
+    <p>Runs entirely on this computer; images are not sent anywhere. Recognition uses example models for demonstration, so accuracy on real cameras will differ.</p>
+  </div>
+</footer>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="settingsTitle">Settings</h2><button class="btn ghost" id="settingsClose">Done</button></div>
+
+    <fieldset class="opt">
+      <legend>When to log a plate</legend>
+      <div class="seg" id="seg-report">
+        <label><input type="radio" name="s-report" value="best" checked><span>When confirmed</span></label>
+        <label><input type="radio" name="s-report" value="first"><span>Right away</span></label>
+      </div>
+      <small id="h-report"></small>
+    </fieldset>
+
+    <fieldset class="opt">
+      <legend>Strictness</legend>
+      <div class="seg" id="seg-strict">
+        <label><input type="radio" name="s-strict" value="strict"><span>Strict</span></label>
+        <label><input type="radio" name="s-strict" value="normal" checked><span>Normal</span></label>
+        <label><input type="radio" name="s-strict" value="relaxed"><span>Relaxed</span></label>
+      </div>
+      <small id="h-strict"></small>
+    </fieldset>
+
+    <div class="field"><label for="s-ttl">Log the same car again after</label>
+      <select id="s-ttl">
+        <option value="0">Every time it's seen</option>
+        <option value="60" selected>1 minute</option>
+        <option value="300">5 minutes</option>
+        <option value="900">15 minutes</option>
+        <option value="1800">30 minutes</option>
+        <option value="3600">1 hour</option>
+      </select>
+      <small>A car that stays in view or comes back sooner is logged only once.</small></div>
+
+    <div class="field"><label for="s-watch">Watchlist</label>
+      <textarea id="s-watch" rows="3" placeholder="One plate per line, e.g. ABC1234" spellcheck="false"></textarea>
+      <small>You'll get an alert as soon as one of these plates is logged.</small>
+      <label class="check"><input type="checkbox" id="s-sound" checked> Play a sound on alerts</label></div>
+
+    <details class="adv">
+      <summary>Advanced</summary>
+      <div class="adv-body">
+        <p class="muted" style="margin:0;font-size:12.5px">For installers. Changing these sets Strictness to Custom.</p>
+        <div class="field"><label for="s-ocr">Certainty needed to accept a read</label><output id="o-ocr"></output>
+          <input type="range" id="s-ocr" min="0.5" max="0.999" step="0.005" value="0.95"></div>
+        <div class="field"><label for="s-det">Plate finding sensitivity</label><output id="o-det"></output>
+          <input type="range" id="s-det" min="0.1" max="0.95" step="0.05" value="0.5">
+          <small>Lower finds more plates but may box things that aren't plates.</small></div>
+        <div class="field"><label for="s-votes">Clear views needed per vehicle</label><output id="o-votes"></output>
+          <input type="range" id="s-votes" min="1" max="6" step="1" value="2"></div>
+      </div>
+    </details>
+
+    <div class="dlg-foot"><button class="btn ghost" id="settingsReset">Reset to defaults</button><span class="muted">Saved on this computer</span></div>
+    <p class="note">Runs entirely on this computer; images are not sent anywhere. Recognition uses example models for demonstration, so accuracy on real cameras will differ.</p>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- settings ---------------- */
+const pct = (v) => Math.round(v * 100) + "%";
+const fmt = { det: pct, ocr: (v) => (v * 100).toFixed(1).replace(/\.0$/, "") + "%", votes: (v) => v,
+  ttl: (v) => (+v === 0 ? "off" : v < 60 ? v + " sec" : (v / 60).toFixed(v % 60 ? 1 : 0) + " min"),
+  dur: (v) => v + " sec", bri: pct, blur: (v) => (+v === 0 ? "none" : v), noise: (v) => (+v === 0 ? "none" : pct(v)),
+  tilt: (v) => v + "°", dist: (v) => (v >= 1 ? "near" : v >= 0.7 ? "medium" : "far") };
+document.querySelectorAll('input[type="range"]').forEach((el) => {
+  const key = el.id.split("-")[1], out = $("o-" + key);
+  const upd = () => out && (out.textContent = fmt[key] ? fmt[key](+el.value) : el.value);
+  el.addEventListener("input", upd); upd();
+});
+const radio = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value;
+function params(extra = {}) {
+  return new URLSearchParams({ det_conf: $("s-det").value, ocr_conf: $("s-ocr").value,
+    min_votes: $("s-votes").value, ttl: $("s-ttl").value, report: radio("s-report") || "best", ...extra }).toString();
+}
+/* Strictness presets drive the three Advanced sliders; moving a slider by hand shows "Custom". */
+const STRICT = { strict: { ocr: 0.98, det: 0.5, votes: 3 }, normal: { ocr: 0.95, det: 0.5, votes: 2 }, relaxed: { ocr: 0.9, det: 0.4, votes: 2 } };
+const HELP = {
+  report: { best: "Waits until the plate has been read clearly a few times, so mistakes are rare. Recommended.",
+            first: "Logs as soon as the plate is read. Quicker, but more likely to log a wrong plate." },
+  strict: { strict: "Only logs plates it is very sure about. Fewest mistakes, but more plates need a manual check.",
+            normal: "A good balance for most cameras. Recommended.",
+            relaxed: "Logs more plates in poor light or at a distance, but some may be wrong.",
+            custom: "Using the values set under Advanced." },
+};
+const DEFAULTS = { report: "best", strict: "normal", ttl: "60", watch: "", sound: true, ...STRICT.normal };
+function setSlider(key, v) { const el = $("s-" + key); el.value = v; el.dispatchEvent(new Event("input")); }
+function matchStrict() {
+  const cur = { ocr: +$("s-ocr").value, det: +$("s-det").value, votes: +$("s-votes").value };
+  return Object.keys(STRICT).find((k) => Object.entries(STRICT[k]).every(([p, v]) => Math.abs(cur[p] - v) < 1e-6)) || "custom";
+}
+function refreshHelp() {
+  const s = matchStrict();
+  document.querySelectorAll('input[name="s-strict"]').forEach((r) => { r.checked = r.value === s; });
+  $("seg-strict").classList.toggle("custom", s === "custom");
+  $("h-strict").textContent = HELP.strict[s];
+  $("h-report").textContent = HELP.report[radio("s-report") || "best"];
+}
+function saveSettings() {
+  const s = { report: radio("s-report"), ttl: $("s-ttl").value, watch: $("s-watch").value, sound: $("s-sound").checked,
+    ocr: +$("s-ocr").value, det: +$("s-det").value, votes: +$("s-votes").value };
+  try { localStorage.setItem("plateReaderSettings", JSON.stringify(s)); } catch {}
+}
+function applySettings(s) {
+  s = { ...DEFAULTS, ...s };
+  document.querySelectorAll('input[name="s-report"]').forEach((r) => { r.checked = r.value === s.report; });
+  if (![...$("s-ttl").options].some((o) => o.value === String(s.ttl))) s.ttl = DEFAULTS.ttl;
+  $("s-ttl").value = s.ttl; $("s-watch").value = s.watch; $("s-sound").checked = !!s.sound;
+  setSlider("ocr", s.ocr); setSlider("det", s.det); setSlider("votes", s.votes);
+  refreshHelp(); readWatchlist();
+}
+document.querySelectorAll('input[name="s-strict"]').forEach((r) => r.addEventListener("change", () => {
+  const p = STRICT[r.value]; setSlider("ocr", p.ocr); setSlider("det", p.det); setSlider("votes", p.votes); refreshHelp(); saveSettings();
+}));
+document.querySelectorAll('input[name="s-report"]').forEach((r) => r.addEventListener("change", () => { refreshHelp(); saveSettings(); }));
+["s-ocr", "s-det", "s-votes"].forEach((id) => $(id).addEventListener("input", (e) => { if (e.isTrusted) { refreshHelp(); saveSettings(); } }));
+["s-ttl", "s-sound"].forEach((id) => $(id).addEventListener("change", saveSettings));
+$("s-watch").addEventListener("input", () => { readWatchlist(); saveSettings(); });
+$("settingsReset").onclick = () => { applySettings({}); saveSettings(); };
+const dlg = $("settings");
+$("settingsBtn").onclick = () => dlg.showModal();
+$("settingsClose").onclick = () => dlg.close();
+dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+
+/* Watchlist: plates are compared without spaces/dashes, upper-case. */
+const normPlate = (s) => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+let watchlist = new Set();
+function readWatchlist() { watchlist = new Set($("s-watch").value.split(/[\n,;]+/).map(normPlate).filter(Boolean)); }
+let audioCtx = null;
+function alertSound() {
+  if (!$("s-sound").checked) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t = audioCtx.currentTime;
+    for (const [dt, f] of [[0, 880], [0.22, 660], [0.44, 880]]) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = f; o.type = "square";
+      g.gain.setValueAtTime(0.0001, t + dt); g.gain.exponentialRampToValueAtTime(0.12, t + dt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.18);
+      o.connect(g).connect(audioCtx.destination); o.start(t + dt); o.stop(t + dt + 0.2);
+    }
+  } catch {}
+}
+
+/* ---------------- stats ---------------- */
+const stats = { frames: 0, msSum: 0, reads: 0, low: 0, events: 0, stamps: [] };
+function resetStats() { Object.assign(stats, { frames: 0, msSum: 0, reads: 0, low: 0, stamps: [] }); renderStats(); }
+function recordFrame(res) {
+  stats.frames++; stats.msSum += res.ms;
+  const now = performance.now(); stats.stamps.push(now); while (stats.stamps.length && now - stats.stamps[0] > 3000) stats.stamps.shift();
+  for (const r of res.results) r.confident ? stats.reads++ : stats.low++;
+  renderStats();
+}
+function renderStats() {
+  $("st-frames").textContent = stats.frames;
+  $("st-ms").textContent = stats.frames ? (stats.msSum / stats.frames / 1000).toFixed(1) + " s" : "–";
+  const s = stats.stamps; $("st-fps").textContent = s.length > 1 ? ((s.length - 1) / ((s[s.length - 1] - s[0]) / 1000)).toFixed(1) : "–";
+  $("st-reads").textContent = stats.reads; $("st-low").textContent = stats.low;
+  const total = stats.reads + stats.low, share = total ? Math.round((stats.reads / total) * 100) : 0;
+  $("readBar").style.width = share + "%"; $("readMeter").classList.toggle("none", !total);
+  $("readMeter").setAttribute("aria-label", total ? `${share}% of reads were clear` : "No reads yet");
+  const recent = s.length && performance.now() - s[s.length - 1] < 2500;
+  $("st-state").textContent = recent ? "Reading" : stats.frames ? "Idle" : "Not started";
+  $("st-state").classList.toggle("on", !!recent);
+  renderActivity();
+}
+/* Operator-facing numbers, all derived from the plate log (allEvents). */
+function agoText(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 10 ? "just now" : s < 60 ? `${s} sec ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
+}
+function renderActivity() {
+  const logged = allEvents.filter((e) => !e.unread), unread = allEvents.length - logged.length;
+  const unique = new Set(logged.map((e) => e.plate)).size, returning = logged.length - unique;
+  $("st-events").textContent = logged.length; $("st-count").textContent = allEvents.length;
+  $("st-unique").textContent = unique;
+  $("st-unique-sub").textContent = returning ? `Different plates · ${returning} returned` : "Different plates";
+  $("st-unread").textContent = unread; $("unreadTile").classList.toggle("warn", unread > 0);
+  const last = logged[logged.length - 1];
+  $("st-last").textContent = last ? agoText(Date.now() - last.epochMs) : "–";
+  $("st-last-sub").textContent = last ? `Last vehicle · ${last.plate}` : "Last vehicle";
+  // 12 bars of 5 minutes over the last hour, logged + unreadable vehicles
+  const now = Date.now(), bins = new Array(12).fill(0);
+  for (const e of allEvents) { const k = 11 - Math.floor((now - e.epochMs) / 300000); if (k >= 0 && k < 12) bins[k]++; }
+  const n = bins.reduce((a, b) => a + b, 0), max = Math.max(1, ...bins);
+  $("bars").innerHTML = bins.map((v, i) => `<span class="${v ? "" : "zero"}" style="height:${v ? Math.max(8, (v / max) * 100) : 4}%" title="${v} ${v === 1 ? "vehicle" : "vehicles"}, ${(11 - i) * 5 + 5}–${(11 - i) * 5} min ago"></span>`).join("");
+  $("bars").setAttribute("aria-label", `${plural(n, "vehicle")} in the last hour`);
+  $("st-hour").textContent = plural(n, "vehicle");
+}
+setInterval(renderStats, 1500); // lets "Working" fall back to "Idle" when nothing is running
+
+/* ---------------- server ---------------- */
+/* Top-right status: is the plate-reading engine on this computer running? Checked every 5 s. */
+const OFFLINE = "Reader off", READY = "Reader on";
+const STATUS_TIP = { on: "The plate reader on this computer is running and ready.",
+  off: "The plate reader isn't running. Start it with start.bat, then refresh this page." };
+function setServer(state, text) {
+  const off = state === "err" && text === OFFLINE, problem = state === "err" && !off;
+  $("srvDot").className = "dot " + state;
+  $("srvText").textContent = off ? OFFLINE : problem ? "Couldn't read image" : READY;
+  $("srvDot").parentElement.title = off ? STATUS_TIP.off : problem ? text : STATUS_TIP.on;
+}
+async function healthCheck() {
+  try { const r = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) }); if (!r.ok) throw 0;
+    if ($("srvText").textContent !== "Couldn't read image") setServer("on", READY); }
+  catch { setServer("err", OFFLINE); }
+}
+setInterval(healthCheck, 5000);
+async function detect(blob, extra = {}) {
+  let r;
+  try { r = await fetch("/api/detect?" + params(extra), { method: "POST", body: blob, headers: { "Content-Type": blob.type || "image/jpeg" } }); }
+  catch { throw new Error(OFFLINE); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "The reader couldn't process that image.");
+  setServer("on", READY);
+  return r.json();
+}
+const newSession = () => Math.random().toString(36).slice(2, 10);
+async function resetSession(id) { await fetch("/api/reset?session=" + id, { method: "POST" }); }
+
+/* ---------------- drawing ---------------- */
+function drawOverlay(ctx, results, w) {
+  const fs = Math.max(14, Math.round(w / 50)), lw = Math.max(2, Math.round(w / 380)), pad = Math.round(fs * 0.45);
+  ctx.font = `700 ${fs}px "JetBrains Mono", ui-monospace, Consolas, monospace`; ctx.textBaseline = "middle";
+  for (const r of results) {
+    const [x1, y1, x2, y2] = r.box, col = r.confident ? "#47c58d" : "#e9a947";
+    ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = !r.confident ? `${r.text || "?"} ?` : r.status === "logged" ? `${r.text} ✓` : r.text;
+    const tw = ctx.measureText(label).width + pad * 2, th = fs + pad * 1.4, ty = Math.max(th, y1 - lw);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x1 - lw / 2, ty - th, tw, th, 3); ctx.fill();
+    ctx.fillStyle = "#0b1410"; ctx.fillText(label, x1 - lw / 2 + pad, ty - th / 2 + 1);
+  }
+}
+function drawFrame(canvas, source, results) {
+  const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext("2d"); ctx.drawImage(source, 0, 0, w, h); drawOverlay(ctx, results, w);
+}
+const canvasBlob = (c, q = 0.88) => new Promise((res) => c.toBlob(res, "image/jpeg", q));
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/* ---------------- plate log ---------------- */
+const allEvents = [];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const EMPTY_FEED = '<li class="emptyfeed">Plates appear here as vehicles are recognized.</li>';
+/* Badge text for tracked sources: says whether the plate in view is still being confirmed or already logged. */
+function liveStatus(results) {
+  if (!results.length) return "Live · watching";
+  const st = results.map((r) => r.status);
+  if (st.includes("confirming")) return results.some((r) => r.status === "confirming" && r.confident)
+    ? "Live · confirming plate, hold steady" : "Live · plate unclear, move closer or hold steady";
+  if (st.includes("logged")) return "Live · plate logged ✓";
+  if (st.includes("repeat")) return "Live · already logged recently";
+  return "Live · couldn't confirm, try again";
+}
+const pad2 = (n) => String(n).padStart(2, "0");
+function addEvents(events, source) {
+  if (!events || !events.length) return;
+  const feed = $("feed"); feed.querySelector(".emptyfeed")?.remove();
+  for (const ev of events) {
+    ev.source = source; ev.epochMs = ev.epoch ? ev.epoch * 1000 : Date.now();
+    if (!ev.wall) { const d = new Date(ev.epochMs); ev.wall = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
+    ev.watch = !ev.unread && watchlist.has(normPlate(ev.plate));
+    allEvents.push(ev); if (!ev.unread) stats.events++;
+    const li = document.createElement("li");
+    li.className = ev.unread ? "unread" : ev.watch ? "watch" : "";
+    li.dataset.plate = normPlate(ev.plate);
+    li.title = ev.unread ? "Vehicle seen but the plate couldn't be read clearly. Check the picture." : `Logged at ${ev.wall}`;
+    const sure = Math.floor(ev.ocr_conf * 100);
+    const head = ev.unread
+      ? `<span class="unread-label">Plate unreadable</span> <span class="muted">best guess ${esc(ev.plate || "none")}</span>`
+      : `<span class="plate">${esc(ev.plate)}</span>`;
+    li.innerHTML = `${ev.crop ? `<img src="${ev.crop}" alt="">` : "<span></span>"}
+      <div>${head}
+      <div class="meta">${ev.watch ? `<span class="flag">⚑ Watchlist</span>` : ""}${ev.unread ? "" : `<span class="sure">${sure}% sure</span>`}<span>${esc(ev.wall)}</span><span>${esc(source)}</span>
+        ${ev.unread ? "" : `<span>${ev.reads ? `${ev.votes} of ${plural(ev.reads, "view")} agree` : plural(ev.votes, "view")}</span>`}</div></div>`;
+    feed.prepend(li);
+    if (ev.watch) showWatchAlert(ev);
+  }
+  filterLog(); renderStats();
+}
+function showWatchAlert(ev) {
+  const bar = $("watchAlert");
+  bar.innerHTML = `<span class="al-title">⚑ Watchlist plate seen</span><span class="plate">${esc(ev.plate)}</span><span class="al-meta">${esc(ev.wall)} · ${esc(ev.source)}</span>
+    <button class="btn ghost" aria-label="Dismiss alert">Dismiss</button>`;
+  bar.querySelector("button").onclick = () => { bar.hidden = true; };
+  bar.hidden = false; alertSound();
+}
+function filterLog() {
+  const q = normPlate($("logSearch").value);
+  $("feed").querySelectorAll("li[data-plate]").forEach((li) => { li.hidden = !!q && !li.dataset.plate.includes(q); });
+}
+$("logSearch").addEventListener("input", filterLog);
+$("clearBtn").onclick = () => { allEvents.length = 0; $("feed").innerHTML = EMPTY_FEED; stats.events = 0; $("watchAlert").hidden = true; renderStats(); };
+function download(name, text, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); $("exportMenu").open = false;
+}
+const fileStamp = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`; };
+function eventDate(e) { const d = new Date(e.epochMs); return e.date || `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+$("exportBtn").onclick = () => {
+  const data = allEvents.map(({ crop, epochMs, ...e }) => e);
+  download(`plate_log_${fileStamp()}.json`, JSON.stringify(data, null, 2), "application/json");
+};
+$("exportCsv").onclick = () => {  // opens directly in Excel / Google Sheets
+  const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const rows = [["Date", "Time", "Plate", "Result", "Certainty %", "Source", "Watchlist", "Views agreeing"]];
+  for (const e of allEvents) rows.push([eventDate(e), e.wall, e.plate, e.unread ? "Unreadable - check manually" : "Logged",
+    e.unread ? "" : Math.floor(e.ocr_conf * 100), e.source, e.watch ? "Yes" : "", e.unread ? "" : e.reads ? `${e.votes} of ${e.reads}` : e.votes]);
+  download(`plate_log_${fileStamp()}.csv`, "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n"), "text/csv");
+};
+document.addEventListener("click", (e) => { const m = $("exportMenu"); if (m.open && !m.contains(e.target)) m.open = false; });
+
+/* ---------------- source tabs (+ #photos #drive-by #video #camera links) ---------------- */
+let loopToken = 0; // bump to stop any running frame loop
+const stoppers = [];
+function showMode(name) {
+  let hash = "";
+  document.querySelectorAll(".tab").forEach((x) => { const on = x.dataset.view === name; x.setAttribute("aria-selected", on); if (on) hash = x.dataset.hash; });
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
+  loopToken++; stoppers.forEach((f) => f());
+  if (hash && location.hash !== "#" + hash) history.replaceState(null, "", "#" + hash);
+}
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showMode(t.dataset.view)));
+function routeHash() {
+  const h = location.hash.slice(1);
+  const tab = [...document.querySelectorAll(".tab")].find((x) => x.dataset.hash === h);
+  if (tab) showMode(tab.dataset.view);
+}
+window.addEventListener("hashchange", routeHash);
+
+/* ================= PHOTOS ================= */
+let samples = [];
+async function loadSamples() {
+  try { samples = await (await fetch("/api/samples")).json(); setServer("on", READY); }
+  catch { setServer("err", OFFLINE); return; }
+  $("gallery").innerHTML = samples.map((s, i) => `<button class="thumb" data-i="${i}" title="${esc(s.plate || s.name)}"><img src="${s.url}" alt="Sample car ${i + 1}" loading="lazy"></button>`).join("");
+  $("gallery").querySelectorAll(".thumb").forEach((b) => b.onclick = () => runSample(+b.dataset.i));
+}
+function stageCanvas(stageId) {
+  const st = $(stageId); let c = st.querySelector("canvas");
+  if (!c) { st.innerHTML = ""; c = document.createElement("canvas"); st.appendChild(c); }
+  return c;
+}
+function verdict(r, truth) {
+  if (!r) return `<span class="chip warn">No plate found</span>`;
+  if (!r.confident) return `<span class="chip warn">Unclear (${Math.floor(r.ocr_conf * 100)}% sure)</span>`;
+  if (truth && r.text !== truth) return `<span class="chip warn">Misread</span>`;
+  return `<span class="chip good">${truth ? "Correct" : "Read clearly"}</span>`;
+}
+function resultRows(results, truth) {
+  if (!results.length) return `<div class="result-row"><span class="muted">No plate found in this photo. Try a closer or sharper image.</span></div>`;
+  return results.map((r) => `<div class="result-row">${r.crop ? `<img src="${r.crop}" alt="">` : ""}
+    <span class="plate">${esc(r.text || "?")}</span>${truth ? `<span class="expected">Expected ${esc(truth)}</span>` : ""}
+    <span style="margin-left:auto">${verdict(r, truth)}</span></div>`).join("");
+}
+async function runBlob(blob, truth) {
+  const img = await createImageBitmap(blob);
+  const res = await detect(blob); recordFrame(res);
+  drawFrame(stageCanvas("sampleStage"), img, res.results);
+  $("sampleResults").innerHTML = resultRows(res.results, truth);
+  return res;
+}
+async function runSample(i) {
+  document.querySelectorAll(".thumb").forEach((b) => b.classList.toggle("sel", +b.dataset.i === i));
+  const s = samples[i];
+  try { return await runBlob(await (await fetch(s.url)).blob(), s.plate); } catch (e) { setServer("err", e.message); return null; }
+}
+$("runAll").onclick = async () => {
+  const btn = $("runAll"); if (btn.disabled) return; btn.disabled = true; btn.textContent = "Testing…";
+  const rows = []; let exact = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i], res = await runSample(i);
+    if (!res) break;
+    const top = [...res.results].sort((a, b) => b.det_score - a.det_score)[0];
+    exact += !!(top && top.text === s.plate && top.confident);
+    rows.push(`<div class="result-row">${top?.crop ? `<img src="${top.crop}" alt="">` : ""}
+      <span class="plate">${esc(top ? top.text : "—")}</span><span class="expected">Expected ${esc(s.plate || "?")}</span>
+      <span style="margin-left:auto">${verdict(top, s.plate)}</span></div>`);
+  }
+  if (rows.length) $("sampleResults").innerHTML = `<div class="summary">${exact} of ${samples.length} read correctly<span>${samples.length - exact ? "Unclear reads are held back rather than reported." : ""}</span></div>${rows.join("")}`;
+  btn.disabled = false; btn.textContent = "Test all photos";
+};
+$("upload").onchange = (e) => { const f = e.target.files[0]; if (f) runBlob(f, null).catch((er) => setServer("err", er.message)); e.target.value = ""; };
+const sst = $("sampleStage");
+sst.addEventListener("dragover", (e) => { e.preventDefault(); sst.classList.add("drop"); });
+sst.addEventListener("dragleave", () => sst.classList.remove("drop"));
+sst.addEventListener("drop", (e) => { e.preventDefault(); sst.classList.remove("drop");
+  const f = e.dataTransfer.files[0]; if (f && f.type.startsWith("image/")) runBlob(f, null).catch((er) => setServer("err", er.message)); });
+
+/* ================= DRIVE-BY ================= */
+const sim = { playing: false, t: 0, last: 0, imgs: [], session: newSession(), noise: null };
+const simLive = $("simLive"), simOut = $("simOut"), simStaging = document.createElement("canvas");
+simStaging.width = 960; simStaging.height = 540;
+const presets = { day: { bri: 1, blur: 0, noise: 0 }, dusk: { bri: 0.55, blur: 0.5, noise: 0.12 },
+  night: { bri: 0.28, blur: 1, noise: 0.3 }, rough: { bri: 0.9, blur: 2.5, noise: 0.2, tilt: 12 } };
+document.querySelectorAll("[data-preset]").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("[data-preset]").forEach((x) => x.classList.toggle("on", x === b));
+  const p = { tilt: 0, ...presets[b.dataset.preset] };
+  for (const [k, v] of Object.entries(p)) { const el = $("c-" + k); el.value = v; el.dispatchEvent(new Event("input")); }
+});
+["c-bri", "c-blur", "c-noise", "c-tilt"].forEach((id) => $(id).addEventListener("input", (e) => {
+  if (e.isTrusted) document.querySelectorAll("[data-preset]").forEach((x) => x.classList.remove("on"));
+}));
+function makeNoise() {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const x = c.getContext("2d"), d = x.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  x.putImageData(d, 0, 0); return c;
+}
+async function loadSimImages() {
+  if (sim.imgs.length || !samples.length) return;
+  sim.imgs = await Promise.all(samples.map(async (s) => createImageBitmap(await (await fetch(s.url)).blob())));
+  sim.noise = makeNoise();
+}
+function renderScene(ctx, t) {
+  const W = 960, H = 540, n = sim.imgs.length; if (!n) return;
+  const dur = +$("c-dur").value, k = Math.floor(t / dur), local = (t % dur) / dur, img = sim.imgs[k % n];
+  const dist = +$("c-dist").value, tilt = +$("c-tilt").value * Math.PI / 180;
+  let dx = 0; if (local < 0.12) dx = (1 - local / 0.12) * W; else if (local > 0.88) dx = -((local - 0.88) / 0.12) * W;
+  const zoom = dist * (0.95 + 0.3 * local), cover = Math.max(W / img.width, H / img.height) * zoom;
+  ctx.save(); ctx.fillStyle = "#2b2f33"; ctx.fillRect(0, 0, W, H);
+  ctx.filter = `brightness(${$("c-bri").value}) blur(${$("c-blur").value}px)`;
+  ctx.translate(W / 2 + dx, H / 2); ctx.rotate(tilt); ctx.drawImage(img, -img.width * cover / 2, -img.height * cover / 2, img.width * cover, img.height * cover);
+  ctx.restore();
+  const nz = +$("c-noise").value;
+  if (nz > 0) { ctx.save(); ctx.globalAlpha = nz; ctx.globalCompositeOperation = "overlay";
+    ctx.translate(-Math.random() * 256, -Math.random() * 256); ctx.fillStyle = ctx.createPattern(sim.noise, "repeat"); ctx.fillRect(0, 0, W + 256, H + 256); ctx.restore(); }
+  const clock = new Date(Date.UTC(2026, 0, 1, 8, 0, 0) + t * 1000).toISOString().slice(11, 19);
+  ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.fillRect(0, H - 26, 176, 26); ctx.fillStyle = "#fff"; ctx.font = "13px ui-monospace, Consolas, monospace";
+  ctx.fillText(`CAM 01  ${clock}`, 10, H - 9);
+}
+function simTick(ts) {
+  if (sim.playing) sim.t += Math.min(0.1, (ts - sim.last) / 1000);
+  sim.last = ts; renderScene(simLive.getContext("2d"), sim.t);
+  requestAnimationFrame(simTick);
+}
+async function simLoop(token) {
+  while (sim.playing && token === loopToken) {
+    const t = sim.t; simStaging.getContext("2d").drawImage(simLive, 0, 0);
+    try {
+      const res = await detect(await canvasBlob(simStaging), { session: sim.session, t: t.toFixed(3) });
+      if (token !== loopToken) break;
+      recordFrame(res); drawFrame(simOut, simStaging, res.results); addEvents(res.events, "Drive-by demo");
+      $("simBadge").textContent = liveStatus(res.results);
+    } catch (e) { setServer("err", e.message); await sleep(1000); }
+  }
+}
+function simSetPlaying(on) {
+  sim.playing = on; $("simPlay").textContent = on ? "Pause" : "Start";
+  $("simBadge").classList.toggle("paused", !on);
+  if (on) { $("simBadge").textContent = "Live · watching"; simLoop(++loopToken); } else $("simBadge").textContent = "Paused";
+}
+$("simPlay").onclick = async () => { await loadSimImages(); simSetPlaying(!sim.playing); };
+$("simReset").onclick = async () => { simSetPlaying(false); sim.t = 0; sim.session = newSession(); await resetSession(sim.session); resetStats();
+  simOut.getContext("2d").clearRect(0, 0, simOut.width, simOut.height); };
+stoppers.push(() => sim.playing && simSetPlaying(false));
+
+/* ================= VIDEO / WEBCAM ================= */
+const video = $("video"), vid = { session: null, webcam: false, stream: null, staging: document.createElement("canvas") };
+const VIDEO_HINT = "Play a recording or use this computer's camera.";
+function videoUI(on, name) {
+  $("videoOut").hidden = !on; $("videoBadge").hidden = !on; $("videoInset").hidden = !on; $("videoEmpty").hidden = on;
+  $("videoStop").disabled = !on; $("videoName").textContent = name || VIDEO_HINT;
+}
+async function startVideo(src, webcam, name) {
+  stopVideo();  // stops whatever ran before; must run BEFORE we take ownership of the new stream
+  $("videoErr").hidden = true; vid.dark = 0;
+  vid.webcam = webcam; vid.session = newSession(); await resetSession(vid.session);
+  if (webcam) { vid.stream = src; video.removeAttribute("src"); video.srcObject = src; }
+  else { video.srcObject = null; video.src = src; video.loop = false; }
+  await video.play(); videoUI(true, name); $("videoBadge").classList.remove("paused"); $("videoBadge").textContent = "Live · watching";
+  videoLoop(++loopToken);
+}
+/* A camera that is covered, switched off, busy in another app, or a virtual camera with nothing
+   behind it delivers black frames rather than an error. Detect that and say so. */
+const probe = document.createElement("canvas"); probe.width = 32; probe.height = 18;
+function isDark(src) {
+  const p = probe.getContext("2d", { willReadFrequently: true }); p.drawImage(src, 0, 0, 32, 18);
+  const d = p.getImageData(0, 0, 32, 18).data; let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  return sum / (d.length / 4) / 3 < 6;
+}
+async function videoLoop(token) {
+  while (token === loopToken && !video.paused && !video.ended) {
+    if (!video.videoWidth) { await sleep(50); continue; }
+    const s = vid.staging; s.width = video.videoWidth; s.height = video.videoHeight; s.getContext("2d").drawImage(video, 0, 0);
+    if (vid.webcam) {
+      vid.dark = isDark(s) ? vid.dark + 1 : 0;
+      $("videoErr").hidden = vid.dark < 8;
+      if (vid.dark >= 8) $("videoErr").textContent = $("camSelect").hidden
+        ? "The camera is sending a black picture. Check that it isn't covered or switched off, and close other apps that may be using it."
+        : "The camera is sending a black picture. Try choosing a different camera from the list, check that it isn't covered, and close other apps that may be using it.";
+    }
+    const t = vid.webcam ? performance.now() / 1000 : video.currentTime;
+    try {
+      const res = await detect(await canvasBlob(s), { session: vid.session, t: t.toFixed(3) });
+      if (token !== loopToken) break;
+      recordFrame(res); drawFrame($("videoOut"), s, res.results); addEvents(res.events, vid.webcam ? "Webcam" : "Video");
+      $("videoBadge").textContent = liveStatus(res.results);
+    } catch (e) { setServer("err", e.message); await sleep(1000); }
+  }
+  if (token === loopToken && video.ended) { $("videoBadge").textContent = "Finished"; $("videoBadge").classList.add("paused"); flushVideo(); }
+}
+async function flushVideo() {  // report vehicles still in view when the video ends / webcam stops
+  const session = vid.session, src = vid.webcam ? "Webcam" : "Video";
+  if (!session) return;
+  vid.session = null;  // clear before awaiting so a newly started session is never wiped
+  const t = vid.webcam ? performance.now() / 1000 : video.currentTime + 10;
+  try { const r = await (await fetch(`/api/flush?${params({ session, t: t.toFixed(3) })}`, { method: "POST" })).json();
+    addEvents(r.events, src); } catch {}
+}
+function stopVideo() {
+  if (!video.paused) flushVideo();
+  loopToken++; video.pause();
+  if (vid.stream) { vid.stream.getTracks().forEach((t) => t.stop()); vid.stream = null; }
+  if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+  $("videoStop").disabled = true;
+}
+$("videoFile").onchange = (e) => { const f = e.target.files[0]; if (f) startVideo(URL.createObjectURL(f), false, f.name); e.target.value = ""; };
+async function startWebcam(deviceId) {
+  const want = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  if (deviceId) want.deviceId = { exact: deviceId };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: want }); }
+  catch (e) {
+    $("videoErr").textContent = e && e.name === "NotReadableError"
+      ? "The camera is busy. Close other apps that are using it (video calls, camera app) and try again."
+      : e && e.name === "NotFoundError" ? "No camera was found on this computer."
+      : "Camera access was blocked. Allow camera access for this page in the browser's address bar, then try again.";
+    $("videoErr").hidden = false; return;
+  }
+  const label = (stream.getVideoTracks()[0]?.label || "").replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+  await startVideo(stream, true, label && label.length < 60 ? `Webcam · ${label}` : "Webcam");
+  // After permission is granted, device names are available: offer a picker when there is more than one camera.
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const current = stream.getVideoTracks()[0]?.getSettings().deviceId;
+    const sel = $("camSelect");
+    sel.innerHTML = cams.map((c, i) => `<option value="${esc(c.deviceId)}"${c.deviceId === current ? " selected" : ""}>${esc(c.label || "Camera " + (i + 1))}</option>`).join("");
+    sel.hidden = cams.length < 2;
+  } catch {}
+}
+$("webcamBtn").onclick = () => startWebcam();
+$("camSelect").onchange = (e) => startWebcam(e.target.value);
+$("videoStop").onclick = () => { stopVideo(); $("videoBadge").textContent = "Stopped"; $("videoBadge").classList.add("paused"); };
+stoppers.push(() => { if (!video.paused) stopVideo(); });
+
+/* ================= NETWORK CAMERA ================= */
+const strm = { session: null, poll: null, since: 0 };
+$("streamStart").onclick = async () => {
+  const src = $("streamSrc").value.trim();
+  if (!src) { $("streamErr").textContent = "Enter the camera's address first."; $("streamErr").hidden = false; return; }
+  stopStream(); strm.session = newSession(); strm.since = 0; $("streamErr").hidden = true;
+  const img = $("streamImg");
+  img.onerror = () => { $("streamErr").textContent = "Couldn't connect, or the stream ended. Check the address, username and password, and that this computer can reach the camera."; $("streamErr").hidden = false; };
+  img.src = `/stream?${params({ src, session: strm.session, every: $("c-every").value })}`;
+  img.hidden = false; $("streamEmpty").hidden = true; $("streamStop").disabled = false;
+  strm.poll = setInterval(async () => {
+    try { const r = await (await fetch(`/api/events?session=${strm.session}&since=${strm.since}`)).json();
+      strm.since = r.next; addEvents(r.events, "Network camera"); } catch {}
+  }, 700);
+};
+function stopStream() {
+  clearInterval(strm.poll); strm.poll = null; const img = $("streamImg"); img.onerror = null; img.removeAttribute("src");
+  img.hidden = true; $("streamEmpty").hidden = false; $("streamStop").disabled = true;
+}
+$("streamStop").onclick = stopStream;
+stoppers.push(() => strm.poll && stopStream());
+
+/* ---------------- start ---------------- */
+{ let saved = {}; try { saved = JSON.parse(localStorage.getItem("plateReaderSettings") || "{}") || {}; } catch {} applySettings(saved); }
+renderStats();
+routeHash();
+loadSamples().then(loadSimImages).then(() => {
+  // Shortcuts: #sim starts the drive-by demo, #runall tests all photos.
+  if (location.hash === "#sim") { showMode("sim"); $("simPlay").click(); }
+  if (location.hash === "#runall") $("runAll").click();
+  if (location.hash === "#webcam") { showMode("video"); startWebcam(); }
+});
+requestAnimationFrame(simTick);
+</script>
+</body>
+</html>

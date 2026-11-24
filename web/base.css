@@ -1,0 +1,86 @@
+/* Plate Reader shared styles: tokens + components used by the landing page and the tool.
+   Single deliberate dark look: charcoal surfaces, steel-blue accent, wide uppercase display type. */
+/* Fonts are bundled in web/fonts/ (SIL Open Font License, see OFL-*.txt there) so the pages work fully offline.
+   Variable fonts, Latin subset. */
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 300 800; font-stretch: 62% 125%; font-display: swap;
+  src: url("fonts/archivo.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400 600; font-display: swap;
+  src: url("fonts/inter.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 600 700; font-display: swap;
+  src: url("fonts/jetbrains-mono.woff2") format("woff2"); }
+
+:root {
+  --bg: #1b1e22; --bg-2: #202429; --panel: #272c32; --panel-2: #30363d; --line: #3a4148; --line-soft: #2f353b;
+  --text: #eef1f4; --muted: #9aa4af; --steel: #4d7398; --steel-hi: #6c93ba; --steel-ink: #ffffff; --steel-soft: rgba(77, 115, 152, .18);
+  --tile-top: #eef0f2; --tile-bot: #c9ced4; --tile-ink: #1d2126; --tile-muted: #5a636d;
+  --good: #47c58d; --good-soft: rgba(71, 197, 141, .14); --warn: #e9a947; --warn-soft: rgba(233, 169, 71, .15);
+  --plate: #f4f4ee; --plate-ink: #111418; --stage: #0b0d10;
+  --f-display: "Archivo", "Arial Black", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-plate: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --r: 10px; --r-sm: 6px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.55 var(--f-body); overflow-x: hidden; }
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--steel-hi); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.gutter { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+.inner { max-width: 1200px; margin: 0 auto; }
+
+/* display type: wide uppercase, bold/thin pairing */
+.xt { font-family: var(--f-display); font-stretch: 125%; text-transform: uppercase; letter-spacing: .01em; }
+.xt-b { font-weight: 800; }
+.xt-l { font-weight: 300; }
+
+/* top bar */
+.nav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: rgba(27, 30, 34, .9); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line-soft); }
+.nav .inner { display: flex; align-items: center; gap: 18px; height: 62px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 14px; text-decoration: none; color: var(--text); white-space: nowrap; }
+@media (max-width: 400px) { .brand { font-size: 12.5px; } }
+.brand-mark { width: 36px; height: 22px; border-radius: 4px; background: var(--plate); border: 2px solid var(--steel-hi);
+  display: grid; place-items: center; font: 700 9px/1 var(--f-plate); color: var(--plate-ink); letter-spacing: .5px; }
+.nav-links { display: flex; gap: 22px; font-size: 14px; }
+.nav-links a { color: var(--muted); text-decoration: none; }
+.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--text); }
+.nav-end { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+@media (max-width: 720px) { .nav-links { display: none; } }
+
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.on { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
+.dot.err { background: var(--warn); }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 16px; border-radius: var(--r-sm);
+  border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; font-size: 13.5px; font-weight: 500;
+  transition: border-color .15s, background .15s; white-space: nowrap; text-decoration: none; }
+.btn:hover { border-color: var(--steel-hi); background: var(--steel-soft); }
+.btn.primary { background: var(--steel); border-color: var(--steel); color: var(--steel-ink); }
+.btn.primary:hover { background: var(--steel-hi); border-color: var(--steel-hi); }
+.btn.lg { padding: 13px 22px; font-size: 15px; }
+.btn:disabled { opacity: .4; cursor: default; background: transparent; border-color: var(--line); }
+.btn.primary:disabled { background: var(--steel); }
+.btn.ghost { border-color: transparent; color: var(--muted); padding: 5px 8px; font-size: 12.5px; }
+.btn.ghost:hover { color: var(--text); background: var(--panel-2); }
+.btn svg { width: 16px; height: 16px; flex: none; }
+
+/* plate chip + status chips */
+.plate { display: inline-block; font: 700 15px/1 var(--f-plate); letter-spacing: 2px; background: var(--plate); color: var(--plate-ink);
+  border: 2px solid var(--plate-ink); box-shadow: 0 0 0 1px rgba(255,255,255,.25); border-radius: 4px; padding: 6px 9px 5px; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 500; padding: 3px 10px; border-radius: 4px; white-space: nowrap; }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+
+.card { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--r); min-width: 0; }
+
+/* footer */
+.foot { border-top: 1px solid var(--line-soft); background: #16191c; }
+.foot .inner { padding-block: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; color: var(--muted); font-size: 12.5px; }
+.foot p { margin: 0 0 0 auto; max-width: 620px; }
+@media (max-width: 720px) { .foot p { margin-left: 0; } }
