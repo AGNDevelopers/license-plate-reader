@@ -72,7 +72,7 @@ DELIVERY = None                       # lpr_delivery.Delivery when LPR_EMIT_EVEN
 # Network camera robustness: OpenCV/FFmpeg open + read timeouts (a stalled camera can't freeze the
 # loop), and the wait before each reconnect attempt after the signal drops (then every 15 s).
 CAPTURE_TIMEOUT_MS = 5000
-RECONNECT_DELAYS = (1, 2, 4, 8, 15)
+RECONNECT_DELAYS = (1, 2, 2) + (5,) * 11 + (10, 15)  # s: every 5 s for the first minute (long test: 10 s gaps made a 20 s drop cost 32 s), then 10, then 15
 # Browser sources: (camera name in the event, linked). A demo or a local file never gets NX bookmarks.
 SOURCES = {"sim": ("Drive-by demo", False), "video": ("Video file", False), "webcam": ("Webcam", False)}
 
@@ -95,6 +95,47 @@ def open_capture(src):
                                                       cv2.CAP_PROP_READ_TIMEOUT_MSEC, CAPTURE_TIMEOUT_MS])
     except (cv2.error, TypeError):
         return cv2.VideoCapture(src)
+
+
+class Grabber(threading.Thread):
+    """Reads a live camera as fast as it delivers and keeps only the newest frame. Plate reading is
+    slower than a camera's frame rate; reading frames in order made the reader fall further and
+    further behind real time (long test 2026-11-24: plates matched to the car after). Owns and
+    releases the capture."""
+
+    def __init__(self, cap):
+        super().__init__(daemon=True, name="camera-grabber")
+        self.cap, self.lock = cap, threading.Lock()
+        self.frame, self.at, self.seq = None, 0.0, 0
+        self.new, self.halt = threading.Event(), threading.Event()
+        self.failed = False
+
+    def start(self):
+        super().start()
+        return self
+
+    def run(self):
+        try:
+            while not self.halt.is_set():
+                ok, frame = self.cap.read()
+                if not ok:
+                    self.failed = True
+                    break
+                with self.lock:
+                    self.frame, self.at, self.seq = frame, time.monotonic(), self.seq + 1
+                self.new.set()
+        finally:
+            self.cap.release()
+            self.new.set()
+
+    def take(self, timeout):
+        """(frame, monotonic time, sequence no.) of the newest frame, once one has arrived since the
+        last take; None after `timeout` s without one."""
+        if not self.new.wait(timeout):
+            return None
+        self.new.clear()
+        with self.lock:
+            return (self.frame, self.at, self.seq) if self.frame is not None else None
 
 
 def lost_frame(last, attempt, lost_at):
@@ -399,8 +440,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "not found"}, 404)
 
     def stream(self, q):
-        """MJPEG of an RTSP/HTTP camera or a video file, plates marked. A live camera that drops is
-        reconnected automatically (RECONNECT_DELAYS) while the viewer sees a "signal lost" picture;
+        """MJPEG of an RTSP/HTTP camera or a video file, plates marked. A live camera is read by a
+        Grabber (newest frame only, so the reader never falls behind real time); one that drops is
+        reconnected automatically (RECONNECT_DELAYS) while the viewer sees a "signal lost" picture.
         `resume=1` re-attaches a viewer to the same session (tracker and log kept)."""
         src = q.get("src", [""])[0].strip()
         sid = q.get("session", ["default"])[0]
@@ -435,57 +477,77 @@ class Handler(BaseHTTPRequestHandler):
                              + str(len(buf)).encode() + b"\r\n\r\n" + buf.tobytes() + b"\r\n")
             self.wfile.flush()
 
-        running = lambda: not sess.stop and sess.gen == gen  # noqa: E731
-        n, t, last = 0, 0.0, None
-        try:
+        def process(frame, t):
+            results, _, _ = run_frame(frame, {**q, "t": [str(t)]}, sess)
+            send(annotate(frame, results, fnum(q, "ocr_conf", 0.95)))
+
+        def reconnect(last):
+            """The camera dropped: report plates in view, show it, retry until back. New Grabber or None."""
+            lost_at = time.time()
+            cam.update(state="reconnecting", since=lost_at, attempt=0, drops=cam["drops"] + 1)
+            print(f"[!] Camera signal lost at {time.strftime('%H:%M:%S')}; reconnecting automatically")
+            with sess.lock:
+                stamp(sess, sess.tracker.flush(time.monotonic() - t0))
             while running():
-                ok, frame = cap.read()
-                if not ok:
-                    if not live:
-                        break  # end of a video file
-                    # --- the camera dropped: report plates in view, show it, reconnect -------------
-                    lost_at = time.time()
-                    cam.update(state="reconnecting", since=lost_at, attempt=0, drops=cam["drops"] + 1)
-                    print(f"[!] Camera signal lost at {time.strftime('%H:%M:%S')}; reconnecting automatically")
-                    with sess.lock:
-                        stamp(sess, sess.tracker.flush(time.monotonic() - t0))
-                    cap.release()
-                    cap = None
-                    while running() and cap is None:
-                        cam["attempt"] += 1
-                        wait_until = time.monotonic() + RECONNECT_DELAYS[min(cam["attempt"] - 1, len(RECONNECT_DELAYS) - 1)]
-                        while running() and time.monotonic() < wait_until:
-                            send(lost_frame(last, cam["attempt"], lost_at))  # also notices a viewer that left
-                            time.sleep(min(1.0, max(0.05, wait_until - time.monotonic())))
-                        if not running():
-                            break
-                        c = open_capture(src)
-                        if c.isOpened():
-                            cap = c
-                        else:
-                            c.release()
-                    if cap is None:
-                        break
+                cam["attempt"] += 1
+                wait_until = time.monotonic() + RECONNECT_DELAYS[min(cam["attempt"] - 1, len(RECONNECT_DELAYS) - 1)]
+                while running() and time.monotonic() < wait_until:
+                    send(lost_frame(last, cam["attempt"], lost_at))  # also notices a viewer that left
+                    time.sleep(min(1.0, max(0.05, wait_until - time.monotonic())))
+                if not running():
+                    return None
+                c = open_capture(src)
+                if c.isOpened():
                     back = time.time()
                     cam["outages"] = (cam["outages"] + [{"lost": round(lost_at, 1), "back": round(back, 1)}])[-20:]
                     cam.update(state="live", since=back, attempt=0, last_frame=back)
                     print(f"[*] Camera back at {time.strftime('%H:%M:%S')} after {back - lost_at:.0f} s")
-                    continue
-                cam["last_frame"] = time.time()
-                n += 1
-                if n % every:
-                    continue
-                t = time.monotonic() - t0 if live else n / fps
-                last = frame
-                results, _, _ = run_frame(frame, {**q, "t": [str(t)]}, sess)
-                send(annotate(frame, results, fnum(q, "ocr_conf", 0.95)))
-                if not live:  # pace file playback to roughly real time
+                    return Grabber(c).start()
+                c.release()
+            return None
+
+        running = lambda: not sess.stop and sess.gen == gen  # noqa: E731
+        n, t, last, grab = 0, 0.0, None, None
+        try:
+            if not live:  # a video file: every frame in order, paced to real time
+                while running():
+                    ok, frame = cap.read()
+                    if not ok:
+                        break
+                    n += 1
+                    cam["last_frame"] = time.time()
+                    if n % every:
+                        continue
+                    t = n / fps
+                    process(frame, t)
                     time.sleep(max(0.0, n / fps - (time.monotonic() - t0)))
+            else:
+                grab, cap = Grabber(cap).start(), None  # the grabber owns the capture now
+                done = 0  # sequence number of the last frame processed
+                while running():
+                    got = grab.take(1.0)
+                    if grab.failed:
+                        grab = reconnect(last)
+                        done = 0
+                        if grab is None:
+                            break
+                        continue
+                    if got is None:
+                        continue  # nothing new for a second; the capture's read timeout decides when it's a drop
+                    frame, at, seq = got
+                    cam["last_frame"] = time.time()
+                    if done and seq - done < every:
+                        continue
+                    done, last = seq, frame
+                    t = at - t0
+                    process(frame, t)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass  # the viewer left
         finally:
             if cap is not None:
                 cap.release()
+            if grab is not None:
+                grab.halt.set()  # it releases the capture itself (within the read timeout)
             if sess.gen == gen:
                 cam["state"] = "ended"
                 with sess.lock:  # plates still in view when the stream ends or the viewer disconnects
@@ -521,7 +583,15 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to expose on the LAN")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--open", action="store_true", help="open the page in the default browser once ready")
+    ap.add_argument("--data", help="folder for captures/ and events/ (default: next to lpr_web.py)")
+    ap.add_argument("--config", help="lpr_config.json to use (default: next to lpr_web.py)")
     a = ap.parse_args()
+    global STORE, CONFIG_FILE, CONFIG
+    if a.data:
+        STORE = EventStore(a.data)
+    if a.config:
+        CONFIG_FILE = Path(a.config)
+        CONFIG = load_config(CONFIG_FILE)
     PlateReader()  # load models before the first request
     url = f"http://{'127.0.0.1' if a.host == '0.0.0.0' else a.host}:{a.port}"
     try:

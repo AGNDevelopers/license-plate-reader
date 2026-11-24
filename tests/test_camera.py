@@ -169,6 +169,37 @@ class Camera(unittest.TestCase):
             t1.join(5), t2.join(5)
             self.wait_state("c4", lambda c: c["state"] == "ended")
 
+    def test_slow_reading_never_falls_behind_the_camera(self):
+        """Camera at ~50 fps, reading takes 0.2 s: the reader must skip to the newest frame instead of
+        queueing (the long test found plates matched to the next car before the Grabber)."""
+        seen = []
+
+        class Numbered(_Cap):
+            n = 0
+
+            def read(self):
+                time.sleep(0.02)
+                Numbered.n += 1
+                return True, np.full((60, 80, 3), Numbered.n % 250, np.uint8)
+
+        def slow_run_frame(img, q, sess):
+            seen.append(int(img[0, 0, 0]))
+            time.sleep(0.2)
+            return [], [], 200.0
+        stop = threading.Event()
+        with mock.patch.object(lpr_web, "open_capture", lambda src: Numbered(-1)), \
+                mock.patch.object(lpr_web, "run_frame", slow_run_frame):
+            _, t = self.watch("/stream?src=rtsp://cam/6&session=c6", stop)
+            time.sleep(2.0)
+            stop.set()
+            t.join(5)
+            self.wait_state("c6", lambda c: c["state"] == "ended")
+        self.assertGreaterEqual(len(seen), 5)
+        gaps = [b - a for a, b in zip(seen, seen[1:]) if b > a]
+        self.assertGreater(min(gaps), 3, f"frames skipped while reading: {seen}")
+        self.assertGreater(Numbered.n - seen[-1], -1)
+        self.assertLess(Numbered.n % 250 - seen[-1], 30, "the last frame read was recent, not a queued old one")
+
     def test_initial_connect_failure_is_an_error(self):
         with mock.patch.object(lpr_web, "open_capture", FakeCam([0])):
             with self.assertRaises(urllib.error.HTTPError) as cm:
