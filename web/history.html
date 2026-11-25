@@ -112,18 +112,40 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
 .none { color: var(--muted); font-size: 13.5px; }
 .alert { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
 </style>
+<link rel="stylesheet" href="/assets/console.css">
 </head>
-<body>
+<body data-page="history">
 
-<header class="nav gutter">
-  <div class="inner">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
-    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app">Reader</a><a href="/history" aria-current="page">History</a></nav>
-    <div class="nav-end"><a class="btn primary" href="/app">Open Reader</a></div>
+<div class="cx">
+<aside class="cx-side">
+  <a class="cx-brand" href="/app" title="Live reader"><span class="brand-mark" aria-hidden="true">LPR</span>
+    <span><b>License Plate Reader</b><small>Vehicle plate reader</small></span></a>
+  <p class="cx-label">Operations</p>
+  <nav class="cx-nav" aria-label="Site">
+    <a href="/app" data-nav="reader"><i class="bi bi-camera-video" aria-hidden="true"></i><span>Live reader</span></a>
+    <a href="#todo" data-nav="todo"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Needs checking</span><em class="cx-badge" data-todo hidden></em></a>
+    <a href="#search" data-nav="history" aria-current="page"><i class="bi bi-clock-history" aria-hidden="true"></i><span>History</span></a>
+    <a href="#summary" data-nav="summary"><i class="bi bi-bar-chart" aria-hidden="true"></i><span>Daily summary</span></a>
+    <a href="/app#settings" data-nav="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></a>
+  </nav>
+  <div class="cx-foot">
+    <div class="status" aria-live="polite"><span class="dot" id="hsDot"></span><span class="cx-st-name">Plate reader</span><span id="hsText">Checking…</span></div>
+  </div>
+</aside>
+
+<div class="cx-main">
+<header class="cx-head">
+  <div>
+    <p class="cx-page" id="pageLabel">History</p>
+    <h1>License Plate Reader</h1>
+    <p class="cx-upd">Last updated: <span id="lastUpdated">–</span></p>
+  </div>
+  <div class="cx-tools">
+    <a class="btn primary" href="/app"><i class="bi bi-camera-video" aria-hidden="true"></i> Open Reader</a>
   </div>
 </header>
 
-<main class="gutter">
+<main class="cx-body">
   <div class="inner page">
     <div class="head">
       <div><h1>History</h1><p>Every plate the reader has logged, kept on this computer.</p></div>
@@ -240,14 +262,16 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
       </div>
     </section>
   </div>
+  <footer class="foot">
+    <div class="inner">
+      <span>License Plate Reader</span>
+      <p>Runs entirely on this computer. Plate pictures are kept for a limited time (30 days by default); the plate records themselves are kept.</p>
+    </div>
+  </footer>
 </main>
-
-<footer class="foot gutter">
-  <div class="inner">
-    <span>Plate Reader</span>
-    <p>Runs entirely on this computer. Plate pictures are kept for a limited time (30 days by default); the plate records themselves are kept.</p>
-  </div>
-</footer>
+</div>
+</div>
+<div id="toastHost"></div>
 
 <dialog id="details" aria-labelledby="dtTitle">
   <div class="dlg">
@@ -329,7 +353,7 @@ function review(list) {
       const el = $("list").querySelector(`.item[data-i="${i}"]`);
       if (el) { el.outerHTML = itemHtml(row, i); bindList(); }
     }
-    showTodo();
+    showTodo(); window.Console?.refreshTodo();
   } });
 }
 function showTodo() {
@@ -453,13 +477,20 @@ function showView(name) {
   if (name === "summary") loadSummary();
 }
 document.querySelectorAll(".tabs a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", "#" + a.dataset.view); showView(a.dataset.view); }));
-window.addEventListener("hashchange", () => showView(location.hash === "#summary" ? "summary" : "search"));
+/* #todo (sidebar "Needs checking"): the search with Clarity = not checked yet, all dates */
+function showTodoList() { showView("search"); setRange("all"); $("filters").grade.value = "todo"; run(); }
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#todo") return showTodoList();
+  if (location.hash !== "#summary" && $("filters").grade.value === "todo") { $("filters").grade.value = ""; setRange("7"); run(); }
+  showView(location.hash === "#summary" ? "summary" : "search");
+});
 
 /* ---------- start ---------- */
 $("dDay").value = todayStr(); $("dDay").max = todayStr();
 setRange("7");
-run();
+if (location.hash === "#todo") showTodoList(); else run();
 if (location.hash === "#summary") showView("summary");
 </script>
+<script src="/assets/console.js"></script>
 </body>
 </html>

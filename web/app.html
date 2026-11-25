@@ -220,24 +220,45 @@ details.perf[open] summary { margin-bottom: 10px; }
 @media (max-width: 560px) { .nav .status span:last-child { display: none; } }
 @media (max-width: 520px) { .view, .panel { padding: 14px; } .stage { min-height: 220px; } }
 </style>
+<link rel="stylesheet" href="/assets/console.css">
 </head>
-<body>
+<body data-page="reader">
 
-<header class="nav gutter">
-  <div class="inner">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
-    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app" aria-current="page">Reader</a><a href="/history">History</a></nav>
-    <div class="nav-end">
-      <div class="status" aria-live="polite"><span class="dot" id="srvDot"></span><span id="srvText">Starting…</span></div>
-      <button class="btn primary" id="settingsBtn" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-        Settings
-      </button>
-    </div>
+<div class="cx">
+<aside class="cx-side">
+  <a class="cx-brand" href="/app" title="Live reader"><span class="brand-mark" aria-hidden="true">LPR</span>
+    <span><b>License Plate Reader</b><small>Vehicle plate reader</small></span></a>
+  <p class="cx-label">Operations</p>
+  <nav class="cx-nav" aria-label="Site">
+    <a href="/app" data-nav="reader" aria-current="page"><i class="bi bi-camera-video" aria-hidden="true"></i><span>Live reader</span></a>
+    <a href="/history#todo" data-nav="todo"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Needs checking</span><em class="cx-badge" data-todo hidden></em></a>
+    <a href="/history" data-nav="history"><i class="bi bi-clock-history" aria-hidden="true"></i><span>History</span></a>
+    <a href="/history#summary" data-nav="summary"><i class="bi bi-bar-chart" aria-hidden="true"></i><span>Daily summary</span></a>
+    <button type="button" id="settingsBtn" data-nav="settings" aria-haspopup="dialog"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></button>
+  </nav>
+  <div class="cx-foot">
+    <div class="status" aria-live="polite"><span class="dot" id="srvDot"></span><span class="cx-st-name">Plate reader</span><span id="srvText">Starting…</span></div>
+  </div>
+</aside>
+
+<div class="cx-main">
+<header class="cx-head">
+  <div>
+    <p class="cx-page" id="pageLabel">Live reader</p>
+    <h1>License Plate Reader</h1>
+    <p class="cx-upd">Last updated: <span id="lastUpdated">–</span></p>
+  </div>
+  <div class="cx-tools">
+      <details class="menu" id="exportMenu"><summary class="btn" title="Export the plate log"><i class="bi bi-download" aria-hidden="true"></i> Export</summary>
+        <div class="menu-pop">
+          <button class="btn ghost" id="exportCsv">Spreadsheet (.csv)</button>
+          <button class="btn ghost" id="exportBtn">Data file (.json)</button>
+        </div>
+      </details>
   </div>
 </header>
 
-<main class="gutter">
+<main class="cx-body">
   <div class="inner tool">
     <nav class="modes" role="tablist" aria-label="Source">
       <button class="mode tab" role="tab" data-view="samples" data-hash="photos" aria-selected="true">
@@ -252,6 +273,7 @@ details.perf[open] summary { margin-bottom: 10px; }
     </nav>
 
     <div class="layout">
+      <div class="maincol">
       <section class="card">
         <!-- PHOTOS -->
         <div class="view active" id="view-samples">
@@ -316,8 +338,7 @@ details.perf[open] summary { margin-bottom: 10px; }
         </div>
       </section>
 
-      <aside class="side">
-        <section class="card panel" aria-labelledby="actTitle">
+        <section class="card panel activity" aria-labelledby="actTitle">
           <div class="panel-head"><h2 id="actTitle">Activity</h2><span class="sub" id="st-state">Not started</span></div>
           <div class="alertbar" id="watchAlert" role="alert" hidden></div>
           <div class="tiles">
@@ -346,16 +367,13 @@ details.perf[open] summary { margin-bottom: 10px; }
           </details>
         </section>
 
-        <section class="card panel" aria-labelledby="foundTitle">
+      </div>
+
+      <aside class="side">
+        <section class="card panel platelog" id="plateLog" aria-labelledby="foundTitle">
           <div class="panel-head">
             <h2 id="foundTitle">Plate log</h2><span class="count" id="st-count">0</span>
             <div class="actions">
-              <details class="menu" id="exportMenu"><summary class="btn ghost">Export</summary>
-                <div class="menu-pop">
-                  <button class="btn ghost" id="exportCsv">Spreadsheet (.csv)</button>
-                  <button class="btn ghost" id="exportBtn">Data file (.json)</button>
-                </div>
-              </details>
               <button class="btn ghost" id="clearBtn">Clear</button>
             </div>
           </div>
@@ -376,14 +394,16 @@ details.perf[open] summary { margin-bottom: 10px; }
       </aside>
     </div>
   </div>
+  <footer class="foot">
+    <div class="inner">
+      <span>License Plate Reader</span>
+      <p>Runs entirely on this computer; images are not sent anywhere. Recognition uses example models for demonstration, so accuracy on real cameras will differ.</p>
+    </div>
+  </footer>
 </main>
-
-<footer class="foot gutter">
-  <div class="inner">
-    <span>Plate Reader</span>
-    <p>Runs entirely on this computer; images are not sent anywhere. Recognition uses example models for demonstration, so accuracy on real cameras will differ.</p>
-  </div>
-</footer>
+</div>
+</div>
+<div id="toastHost"></div>
 
 <dialog id="details" aria-labelledby="detailsTitle">
   <div class="dlg">
@@ -770,6 +790,7 @@ function reviewEvents(list) {
     if (row.watch && !ev.watch) { ev.watch = true; showWatchAlert(ev); }
     if (row.status === "dismissed") ev.watch = false;
     drawEntry(ev); filterLog(); renderStats();
+    window.Console?.refreshTodo();
   } });
 }
 $("reviewBtn").onclick = () => reviewEvents(allEvents.filter((e) => e.status === "likely" || e.status === "check").reverse());
@@ -1106,11 +1127,21 @@ stoppers.push(() => strm.poll && stopStream());
   applySettings(saved); loadConfig(saved.watch).then(() => { if (saved.watch) saveSettings(); }); }
 renderStats();
 routeHash();
+/* plate log fills the right column down to the bottom of the window, so new entries are always in view */
+function fitLog() {
+  const el = $("plateLog");
+  if (getComputedStyle($("plateLog").parentElement).position !== "sticky") { el.style.height = ""; return; }
+  const top = Math.max(16, el.getBoundingClientRect().top);
+  el.style.height = Math.max(380, window.innerHeight - top - 16) + "px";
+}
+window.addEventListener("resize", fitLog); window.addEventListener("scroll", fitLog, { passive: true }); fitLog();
+if (location.hash === "#settings") $("settingsBtn").click();  // sidebar "Settings" from another page
 loadSamples().then(() => {
   // Shortcuts: #runall tests all photos, #webcam starts the webcam.
   if (location.hash === "#runall") $("runAll").click();
   if (location.hash === "#webcam") { showMode("video"); startWebcam(); }
 });
 </script>
+<script src="/assets/console.js"></script>
 </body>
 </html>

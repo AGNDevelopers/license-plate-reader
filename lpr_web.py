@@ -5,14 +5,14 @@ Usage:
 then open http://127.0.0.1:8000
 
 Endpoints
-    GET  /                      web/index.html (landing page)
+    GET  /                      redirects to /app (the landing page is archived in archive/homepage/)
     GET  /app                   web/app.html (the tool; #photos #video #camera, #runall / #webcam auto-start)
     GET  /history               web/history.html (search past days; #summary = daily summary)
     GET  /api/history?plate=&from=&to=&kind=&source=&grade=&limit=&offset=   search events/*.jsonl (lpr_history.py)
     GET  /api/history/export?format=csv|json&<same filters>           download all matches
     GET  /api/summary?day=YYYY-MM-DD&source=   daily summary (lpr_history.daily_summary)
     GET  /api/summary/export?day=&format=csv|json&source=
-    GET  /assets/<file>         shared .css/.js/.svg from web/, .woff2 from web/fonts/ (no internet needed)
+    GET  /assets/<file>         shared .css/.js/.svg from web/, .woff2 from web/fonts/, icons from web/icons/ (no internet needed)
     GET  /api/health            {"ok": true} (status dot in the UI)
     GET  /api/samples           labelled sample images (samples/*_<PLATE>.jpg)
     GET  /samples/<name>        sample image file
@@ -59,7 +59,6 @@ import lpr_history  # noqa: E402
 
 SAMPLES = ROOT / "samples"
 WEB = ROOT / "web"
-INDEX = WEB / "index.html"  # landing page
 APP = WEB / "app.html"      # the tool itself
 HISTORY = WEB / "history.html"
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
@@ -380,7 +379,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = parse_qs(url.query)
         if url.path in ("/", "/index.html"):
-            return self.send_file(INDEX, "text/html; charset=utf-8")
+            # the system opens straight on the Reader; the old landing page is archived in archive/homepage/
+            self.send_response(302)
+            self.send_header("Location", "/app")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if url.path in ("/app", "/app/", "/app.html"):
             return self.send_file(APP, "text/html; charset=utf-8")
         if url.path in ("/history", "/history/", "/history.html"):
@@ -395,9 +399,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/assets/"):
             name = unquote(url.path[len("/assets/"):])
             p = WEB / name
-            # whitelist: a plain file name directly inside web/ or web/fonts/ with a known type (no traversal)
+            # whitelist: a plain file name directly inside web/, web/fonts/, web/icons/ or web/icons/fonts/ with a known type (no traversal)
             sub, _, base = name.rpartition("/")
-            if (sub in ("", "fonts") and base and "\\" not in base and base not in (".", "..")
+            if (sub in ("", "fonts", "icons", "icons/fonts") and base and "\\" not in base and base not in (".", "..")
                     and p.suffix in ASSET_TYPES and p.is_file()):
                 return self.send_file(p, ASSET_TYPES[p.suffix])
             return self.send_json({"error": "not found"}, 404)
@@ -647,7 +651,7 @@ def main():
     print(f"LPR demo UI: {url}  (Ctrl+C to stop)")
     if a.open:
         import webbrowser
-        webbrowser.open(url)
+        webbrowser.open(url + "/app")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
