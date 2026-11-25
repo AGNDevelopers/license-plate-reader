@@ -127,8 +127,6 @@ dialog::backdrop { background: rgba(8, 10, 13, .6); backdrop-filter: blur(2px); 
 .dt-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13.5px; }
 .dt-rows dt { color: var(--muted); }
 .dt-rows dd { margin: 0; overflow-wrap: anywhere; }
-.dt-json { margin: 12px 0 0; padding: 12px; background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--r-sm);
-  font: 12px/1.45 var(--f-plate); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 #feed li[role="button"] { cursor: pointer; }
 #feed li[role="button"]:hover { border-color: var(--line); }
 .dlg-foot { display: flex; align-items: center; gap: 10px; }
@@ -393,8 +391,6 @@ details.perf[open] summary { margin-bottom: 10px; }
     <div class="dt-top"><div id="dt-thumb" class="dt-thumb"></div><div id="dt-plate"></div></div>
     <dl id="dt-rows" class="dt-rows"></dl>
     <div id="dt-review"></div>
-    <details class="adv"><summary>Event record (for the security platform)</summary>
-      <pre id="dt-json" class="dt-json"></pre></details>
   </div>
 </dialog>
 
@@ -805,7 +801,6 @@ function showDetails(ev) {
     ["Best guess", ev.unread ? esc(ev.plate || "none") : null],
     ["Alerts", acts.length ? acts.map(esc).join("<br>") : "None (logged only)"],
   ].filter((r) => r[1] !== null).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
-  $("dt-json").textContent = env ? JSON.stringify(env, null, 2) : "No event record (older entry).";
   $("dt-review").innerHTML = env ? `<button class="btn ${ev.status === "likely" || ev.status === "check" ? "primary" : ""}" id="dtCheck">${
     ev.status === "reviewed" || ev.status === "dismissed" ? "Change my check" : ev.status === "confirmed" ? "Correct this plate" : "Check / correct this plate"}</button>` : "";
   $("dtCheck")?.addEventListener("click", () => { $("details").close(); reviewEvents([ev]); });
