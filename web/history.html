@@ -52,6 +52,13 @@
 .item.g-confirmed { border-left-color: var(--good); }
 .item.g-likely { border-left-color: var(--warn); }
 .alts { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+.grade.reviewed { background: var(--steel-soft); color: var(--steel-hi); }
+.grade.dismissed { background: var(--panel-2); color: var(--muted); }
+.item.g-reviewed { border-left-color: var(--steel-hi); }
+.item.g-dismissed { opacity: .7; }
+.checkbtn { display: inline-flex; margin-top: 6px; padding: 4px 10px; border: 1px solid rgba(233, 169, 71, .55); color: var(--warn); }
+.checkbtn:hover { background: var(--warn-soft); color: var(--warn); }
+.rhead #reviewAll { margin-left: 6px; }
 .flag { color: #ff8a80; font-weight: 600; }
 @media (max-width: 560px) { .item { grid-template-columns: 72px minmax(0, 1fr); } .item .pic { width: 72px; height: 40px; } .item .when { grid-column: 2; text-align: left; } }
 .empty { color: var(--muted); text-align: center; padding: 34px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
@@ -113,7 +120,7 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
 <header class="nav gutter">
   <div class="inner">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
-    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app">Reader</a><a href="/history" aria-current="page">History</a><a href="/accuracy">Accuracy</a></nav>
+    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app">Reader</a><a href="/history" aria-current="page">History</a></nav>
     <div class="nav-end"><a class="btn primary" href="/app">Open Reader</a></div>
   </div>
 </header>
@@ -145,9 +152,11 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
             <select name="grade">
               <option value="">All</option>
               <option value="confirmed">Confirmed</option>
-              <option value="likely,check">Need checking (likely + unreadable)</option>
+              <option value="todo">Need checking (not checked yet)</option>
               <option value="likely">Likely · please check</option>
               <option value="check">Needs a manual check</option>
+              <option value="reviewed">Checked by a person</option>
+              <option value="dismissed">Not a plate (marked by a person)</option>
             </select></label>
           <label class="f">Source
             <select name="source">
@@ -155,7 +164,6 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
               <option value="camera">Network camera</option>
               <option value="webcam">Webcam</option>
               <option value="video">Video file</option>
-              <option value="sim">Drive-by demo</option>
             </select></label>
         </div>
         <div class="quick">
@@ -174,6 +182,7 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
       <section class="card results" aria-live="polite">
         <div class="rhead">
           <b id="count">–</b><span id="countNote"></span>
+          <button class="btn primary" id="reviewAll" hidden>Check uncertain plates</button>
           <div class="actions">
             <a class="btn" id="expCsv" href="#">Export spreadsheet (.csv)</a>
             <a class="btn" id="expJson" href="#">Export data file (.json)</a>
@@ -196,7 +205,6 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
               <option value="camera">Network camera</option>
               <option value="webcam">Webcam</option>
               <option value="video">Video file</option>
-              <option value="sim">Drive-by demo</option>
             </select></label>
           <div class="actions">
             <a class="btn" id="sCsv" href="#">Export spreadsheet (.csv)</a>
@@ -248,10 +256,12 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
     <div class="dlg-head"><h2 id="dtTitle">Plate event</h2><button class="btn ghost" id="dtClose">Close</button></div>
     <div class="dt-pic" id="dtPic"></div>
     <dl class="dt-rows" id="dtRows"></dl>
+    <div id="dtReview"></div>
     <details class="rec"><summary>Event record</summary><pre class="dt-json" id="dtJson"></pre></details>
   </div>
 </dialog>
 
+<script src="/assets/review.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -278,20 +288,62 @@ function setRange(kind) {
   f.to.value = kind === "all" ? "" : localInput(end);
   document.querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("on", b.dataset.range === kind));
 }
-const GRADE_LABEL = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check" };
+const GRADE_LABEL = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check",
+  reviewed: "✓ Checked", dismissed: "Not a plate" };
 function itemHtml(r, i) {
-  const watch = r.reason === "plate_watchlist_hit";
-  const alts = r.alternatives.length ? `<span class="alts">or ${r.alternatives.map(esc).join(", ")}</span>` : "";
-  const head = r.unread
+  const watch = r.watch;
+  const green = r.alternatives_clear || [], other = r.alternatives.filter((a) => !green.includes(a));
+  const alts = r.alternatives.length ? `<span class="alts">${green.length ? `also read clearly as ${green.map(esc).join(", ")}` : ""}${green.length && other.length ? "; " : ""}${other.length ? `or ${other.map(esc).join(", ")}` : ""}</span>` : "";
+  const changed = r.status === "reviewed" && r.plate !== r.read;
+  const head = r.status === "check"
     ? `<span class="grade check">Needs a manual check</span> <span style="color:var(--muted);font-size:13px">best guess ${esc(r.plate || "none")}</span>${alts}`
-    : `<span class="plate">${esc(r.plate)}</span><span class="grade ${r.grade}">${GRADE_LABEL[r.grade]}</span>${r.grade === "likely" ? alts : ""}`;
+    : r.status === "dismissed"
+      ? `<span class="grade dismissed" style="margin-left:0">Not a plate</span><span class="alts">marked by a person; the reader read ${esc(r.read || "nothing")}</span>`
+      : `<span class="plate">${esc(r.plate)}</span><span class="grade ${r.status}">${GRADE_LABEL[r.status]}</span>${r.status === "likely" ? alts : ""}${
+        r.status === "reviewed" ? `<span class="alts">${changed ? `corrected by a person; the reader read ${esc(r.read || "nothing")}` : "confirmed by a person"}</span>` : ""}`;
   const pic = r.thumb ? `<img src="${esc(r.thumb)}" alt="" loading="lazy">` : "picture<br>not kept";
-  return `<button class="item g-${r.grade}${r.unread ? " unread" : ""}${watch ? " watch" : ""}" data-i="${i}">
+  const todo = r.status === "likely" || r.status === "check";
+  return `<div class="item g-${r.status}${r.status === "check" ? " unread" : ""}${watch ? " watch" : ""}" data-i="${i}" role="button" tabindex="0">
     <span class="pic">${pic}</span>
-    <span>${head}<span class="meta">${watch ? `<span class="flag">⚑ ${r.grade === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${r.unread ? "" : `<span>${Math.floor((r.confidence || 0) * 100)}% sure</span>`}<span>${esc(r.camera)}</span></span></span>
-    <span class="when">${esc(r.time)}<small>${esc(r.date)}</small></span></button>`;
+    <span>${head}<span class="meta">${watch ? `<span class="flag">⚑ ${r.status === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${r.status === "check" || r.status === "dismissed" || r.status === "reviewed" ? "" : `<span>${Math.floor((r.confidence || 0) * 100)}% sure</span>`}<span>${esc(r.camera)}</span></span>
+      ${todo ? `<button class="btn ghost checkbtn" data-check="${i}">Check now</button>` : ""}</span>
+    <span class="when">${esc(r.time)}<small>${esc(r.date)}</small></span></div>`;
 }
-let rows = [];
+let rows = [], todoTotal = 0;
+function bindList() {
+  $("list").querySelectorAll(".item").forEach((b) => {
+    b.onclick = () => details(rows[+b.dataset.i]);
+    b.onkeydown = (k) => { if (k.target === b && (k.key === "Enter" || k.key === " ")) { k.preventDefault(); details(rows[+b.dataset.i]); } };
+  });
+  $("list").querySelectorAll("[data-check]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); review([rows[+b.dataset.check]]); });
+}
+/* a person's check (web/review.js): update the row in place */
+function reviewItem(r) {
+  return { event_id: r.event_id, date: r.date, read: r.read, status: r.status, review: r.review, alternatives: r.alternatives,
+    alternatives_clear: r.alternatives_clear, thumb: r.thumb, scene: r.scene, time: r.time, camera: r.camera, row: r };
+}
+function review(list) {
+  PlateReview.open(list.map(reviewItem), { onSaved(it, row) {
+    const i = rows.findIndex((r) => r.event_id === row.event_id);
+    if (i >= 0) {
+      const was = rows[i].status === "likely" || rows[i].status === "check", now = row.status === "likely" || row.status === "check";
+      todoTotal += (now ? 1 : 0) - (was ? 1 : 0);
+      rows[i] = row;
+      const el = $("list").querySelector(`.item[data-i="${i}"]`);
+      if (el) { el.outerHTML = itemHtml(row, i); bindList(); }
+    }
+    showTodo();
+  } });
+}
+function showTodo() {
+  $("reviewAll").hidden = todoTotal <= 0;
+  $("reviewAll").textContent = `Check ${todoTotal} uncertain plate${todoTotal === 1 ? "" : "s"}`;
+}
+$("reviewAll").onclick = async () => {
+  // every unchecked plate matching the current search, not only the loaded page
+  const p = query(); p.set("grade", "todo"); p.set("limit", 500);
+  try { const res = await (await fetch(`/api/history?${p}`)).json(); if (res.events.length) review(res.events); } catch {}
+};
 async function run(append = false) {
   const p = query();
   if (!append) { offset = 0; rows = []; }
@@ -310,11 +362,12 @@ async function run(append = false) {
     $("err").hidden = false; return;
   }
   rows = rows.concat(res.events); offset = rows.length;
+  todoTotal = res.todo || 0; showTodo();
   $("count").textContent = plural(res.total, "event");
   $("countNote").textContent = res.days.length ? `Records from ${plural(res.days.length, "day")} on this computer` : "";
   $("list").innerHTML = rows.length ? rows.map(itemHtml).join("")
     : `<div class="empty">${res.days.length ? "Nothing matches. Try a wider time range or fewer letters of the plate." : "No plates have been logged yet. Use the Reader, and logged plates will show up here."}</div>`;
-  $("list").querySelectorAll(".item").forEach((b) => b.onclick = () => details(rows[+b.dataset.i]));
+  bindList();
   $("more").hidden = rows.length >= res.total;
   const hasAny = res.total > 0;
   for (const id of ["expCsv", "expJson"]) { $(id).toggleAttribute("aria-disabled", !hasAny); $(id).style.pointerEvents = hasAny ? "" : "none"; $(id).style.opacity = hasAny ? "" : ".4"; }
@@ -329,8 +382,10 @@ const ACTION_TEXT = { voice_alert: "Speaker announcement", nx_bookmark: "Video b
 function details(r) {
   $("dtPic").innerHTML = r.thumb ? `<img src="${esc(r.thumb)}" alt="Plate picture">` : `<span style="color:var(--muted);font-size:13px">The picture is no longer kept.</span>`;
   $("dtRows").innerHTML = [
-    ["Plate", r.unread ? `Unreadable (best guess ${esc(r.plate || "none")})` : `<span class="plate">${esc(r.plate)}</span>`],
-    ["Clarity", `<span class="grade ${r.grade}" style="margin-left:0">${GRADE_LABEL[r.grade]}</span>`],
+    ["Plate", r.status === "check" ? `Unreadable (best guess ${esc(r.plate || "none")})` : r.status === "dismissed" ? "Not a plate" : `<span class="plate">${esc(r.plate)}</span>`],
+    ["Clarity", `<span class="grade ${r.status}" style="margin-left:0">${GRADE_LABEL[r.status]}</span>`],
+    ["Read by the camera", r.review ? `${esc(r.read || "nothing")} (${GRADE_LABEL[r.grade]})` : null],
+    ["Checked", r.review ? `${r.review.action === "dismiss" ? "marked as not a plate" : r.review.action === "confirm" ? "confirmed" : "corrected"} by a person at ${esc(r.review.at)}` : null],
     ["Other possible plates", r.alternatives.length ? r.alternatives.map(esc).join(", ") : "–"],
     ["Type", esc(r.result)],
     ["Seen", `${esc(r.date)} ${esc(r.time)}`],
@@ -338,8 +393,12 @@ function details(r) {
     ["Source", esc(r.source_name)],
     ["Certainty", r.unread ? "–" : `${Math.floor((r.confidence || 0) * 100)}%`],
     ["Alerts", r.actions.length ? r.actions.map((a) => ACTION_TEXT[a] || a).join(", ") : "None (logged only)"],
-  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  ].filter((x) => x[1] !== null).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   $("dtJson").textContent = JSON.stringify(r.envelope, null, 2);
+  const todo = r.status === "likely" || r.status === "check";
+  $("dtReview").innerHTML = `<button class="btn ${todo ? "primary" : ""}" id="dtCheck">${r.review ? "Change my check" : todo ? "Check / correct this plate" : "Correct this plate"}</button>`;
+  $("dtCheck").onclick = () => { $("details").close(); review([r]); };
+  if (r.scene) $("dtPic").innerHTML += `<img src="${esc(r.scene)}" alt="The vehicle" style="margin-top:8px">`;
   $("details").showModal();
 }
 $("dtClose").onclick = () => $("details").close();

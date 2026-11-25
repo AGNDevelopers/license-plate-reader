@@ -4,7 +4,7 @@ Labels: a CSV next to the video, `<video>.labels.csv`, with columns time,plate[,
     time   when the plate is clearly in view: seconds (12.5), mm:ss (0:12.5) or hh:mm:ss
     plate  the plate as written (spaces/dashes ignored), or ? if a person can't read it either
            (such cars are not scored, and reads near them don't count as extra)
-Make labels with the /accuracy page (web/label.html), or by hand in Excel.
+Make labels by hand (e.g. in Excel): one row per plate, time,plate,note.
 
     python -I lpr_score.py client.mp4                     # labels: client.labels.csv
     python -I lpr_score.py client.mp4 --labels mine.csv --rate 3 --out outputs/score/client
@@ -268,7 +268,7 @@ def main():
     if not video.is_file():
         sys.exit(f"no such video: {video}")
     if not labels_path.is_file():
-        sys.exit(f"no labels file {labels_path}: make one on the Reader's Accuracy page (/accuracy) or pass --labels")
+        sys.exit(f"no labels file {labels_path}: make one (time,plate,note) or pass --labels")
     try:
         labels = load_labels(labels_path)
     except ValueError as e:

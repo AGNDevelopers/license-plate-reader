@@ -63,8 +63,33 @@ class Grades(unittest.TestCase):
         self.assertEqual(e["grade"], "check")
         self.assertEqual(e["alternatives"], [])
 
-    def test_single_frame_is_not_logged(self):
-        self.assertEqual(run([("ABC123", 0.99)]), [])
+    def test_single_green_frame_is_logged(self):
+        (e,) = run([("ABC123", 0.99)])  # user request 2026-11-25: every green box is logged
+        self.assertEqual((e["grade"], e["plate"]), ("likely", "ABC123"))
+        self.assertEqual(run([("ABC123", 0.90)]), [], "a single frame that wasn't green is still not logged")
+
+    def test_green_reading_wins_over_vote(self):
+        # many good-but-not-green reads say AAA111, one green read says AAA117: the green one is logged
+        (e,) = run([("AAA111", 0.9), ("AAA111", 0.91), ("AAA111", 0.92), ("AAA117", 0.97)])
+        self.assertEqual((e["grade"], e["plate"]), ("likely", "AAA117"))
+        self.assertEqual(e["alternatives"][0]["plate"], "AAA111")
+
+    def test_disagreeing_green_reads_listed_first(self):
+        (e,) = run([("NIE5787", 0.98), ("NIE3787", 0.99), ("MAE8787", 0.92), ("MAE8787", 0.91)])
+        self.assertEqual(e["grade"], "likely")
+        self.assertEqual(e["alternatives"][0], {"plate": "NIE3787" if e["plate"] == "NIE5787" else "NIE5787",
+                                                "score": 0.99 if e["plate"] == "NIE5787" else 0.98, "reads": 1, "clear": 1})
+
+    def test_fragment_defers_to_open_track_with_same_plate(self):
+        # one green frame of a car sliding in (far left), then the main track confirms the plate:
+        # the log must say "confirmed", not the fragment's "likely"
+        tr, ev = PlateTracker(report_unread=True, ttl=60), []
+        frag = {**read("ABC123", 0.99, 0), "box": [0, 300, 60, 320]}
+        ev += tr.update([frag, read("ABC123", 0.99, 500)], 0.0)
+        for i in range(1, 4):
+            ev += tr.update([read("ABC123", 0.99, 500 + i)], i * 0.5)  # fragment unseen > max_age -> finalized
+        ev += tr.update([], 99)
+        self.assertEqual([e["grade"] for e in ev], ["confirmed"])
 
     def test_without_report_unread_only_confirmed(self):
         tr, ev = PlateTracker(), []
@@ -101,7 +126,7 @@ class Envelope(unittest.TestCase):
                       "alternatives": [{"plate": "NIE3787", "score": 0.99}]})
         self.assertEqual(e["reason_code"], "plate_read")
         self.assertEqual((e["context"]["grade"], e["context"]["clear_reads"]), ("likely", 2))
-        self.assertEqual(e["context"]["alternatives"], [{"plate": "NIE3787", "score": 0.99}])
+        self.assertEqual(e["context"]["alternatives"], [{"plate": "NIE3787", "score": 0.99, "clear": 0}])
         self.assertIn("likely, not confirmed", e["context"]["description"])
 
     def test_likely_watchlist_is_a_possible_match(self):

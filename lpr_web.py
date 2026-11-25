@@ -6,9 +6,8 @@ then open http://127.0.0.1:8000
 
 Endpoints
     GET  /                      web/index.html (landing page)
-    GET  /app                   web/app.html (the tool; #photos #drive-by #video #camera, #sim / #runall auto-start)
+    GET  /app                   web/app.html (the tool; #photos #video #camera, #runall / #webcam auto-start)
     GET  /history               web/history.html (search past days; #summary = daily summary)
-    GET  /accuracy              web/label.html (label a video's plates; scored with lpr_score.py)
     GET  /api/history?plate=&from=&to=&kind=&source=&grade=&limit=&offset=   search events/*.jsonl (lpr_history.py)
     GET  /api/history/export?format=csv|json&<same filters>           download all matches
     GET  /api/summary?day=YYYY-MM-DD&source=   daily summary (lpr_history.daily_summary)
@@ -27,6 +26,8 @@ Endpoints
     GET  /api/config            camera name, site, linked or not, watchlist
     POST /api/config            JSON body (Content-Type application/json) merged into lpr_config.json
     GET  /captures/<day>/<id>.jpg   plate picture of an event (media.thumbnail_url)
+    POST /api/review            JSON {event_id, date, action: confirm|correct|dismiss|undo, plate?}: a person's
+                                check of a plate event (events/reviews.jsonl); returns the updated history row
     GET  /api/delivery          platform delivery status (enabled, writable, waiting, last error)
 
 Every plate event is also an envelope in the platform's event format (lpr_events.py), with its
@@ -50,7 +51,7 @@ import numpy as np
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
-from lpr_demo import PlateReader, PlateTracker, annotate, crop_b64  # noqa: E402
+from lpr_demo import PlateReader, PlateTracker, annotate, crop_b64, scene_b64  # noqa: E402
 from lpr_events import clean_config, wall_times  # noqa: E402
 from lpr_store import CONFIG_PATH, EventStore, load_config, save_config  # noqa: E402
 import lpr_delivery  # noqa: E402
@@ -61,7 +62,6 @@ WEB = ROOT / "web"
 INDEX = WEB / "index.html"  # landing page
 APP = WEB / "app.html"      # the tool itself
 HISTORY = WEB / "history.html"
-LABEL = WEB / "label.html"       # accuracy check: label a video (scored by lpr_score.py)
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
                ".woff2": "font/woff2"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -193,6 +193,7 @@ def run_frame(img, q, sess):
     for r in results:  # crop first: in "best" mode the event fires after the car has left the frame
         r["box"] = list(r["box"])
         r["crop"] = crop_b64(img, r["box"])
+        r["scene"] = scene_b64(img, r["box"])  # wider view, saved with the event for a person to check
         r["confident"] = r["ocr_conf"] >= ocr_conf
     events = []
     if sess is not None:
@@ -232,8 +233,15 @@ def stamp(sess, events):
         ev["reason"] = env["reason_code"]
         ev["thumb"] = env["media"]["thumbnail_url"]
         ev["envelope"] = env
+        ev["scene_url"] = env["media"].get("scene_url")
+        ev.pop("scene", None)  # saved to disk; not sent to the page as base64
     sess.events.extend(events)
     return events
+
+
+def watchlist_set():
+    with CONFIG_LOCK:
+        return set(CONFIG["watchlist"])
 
 
 def public_config():
@@ -311,7 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                                      end=q.get("to", [""])[0], kinds=csv_set("kind"), sources=csv_set("source"), grades=csv_set("grade"),
                                      limit=0 if export else min(500, fnum(q, "limit", 100, int)),
                                      offset=0 if export else fnum(q, "offset", 0, int),
-                                     capture_exists=lambda url: STORE.capture_path(url) is not None)
+                                     capture_exists=lambda url: STORE.capture_path(url) is not None,
+                                     reviews=STORE.load_reviews(), watchlist=watchlist_set())
         except ValueError as e:
             return self.send_json({"error": str(e)}, 400)
         if export == "csv":
@@ -327,7 +336,8 @@ class Handler(BaseHTTPRequestHandler):
         sources = {x for x in q.get("source", [""])[0].split(",") if x} or None
         try:
             s = lpr_history.daily_summary(STORE.events, day, sources=sources,
-                                          capture_exists=lambda url: STORE.capture_path(url) is not None)
+                                          capture_exists=lambda url: STORE.capture_path(url) is not None,
+                                          reviews=STORE.load_reviews(), watchlist=watchlist_set())
         except ValueError as e:
             return self.send_json({"error": str(e)}, 400)
         if not export:
@@ -336,6 +346,26 @@ class Handler(BaseHTTPRequestHandler):
             s.pop("days", None)
             return self.send_download(json.dumps(s, indent=2), "application/json; charset=utf-8", f"daily_summary_{day}.json")
         return self.send_download(lpr_history.summary_csv(s), "text/csv; charset=utf-8", f"daily_summary_{day}.csv")
+
+    def read_json(self):
+        """A JSON object body, only with Content-Type application/json (a cross-site page can't send
+        that without a CORS preflight, which this server never answers). None after an error reply."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            self.send_json({"error": "Content-Type must be application/json"}, 415)
+            return None
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= MAX_CONFIG_BODY:
+            self.send_json({"error": "empty or too large body"}, 400)
+            return None
+        try:
+            body = json.loads(self.rfile.read(n))
+        except ValueError:
+            self.send_json({"error": "invalid JSON"}, 400)
+            return None
+        if not isinstance(body, dict):
+            self.send_json({"error": "expected a JSON object"}, 400)
+            return None
+        return body
 
     def send_file(self, path, ctype):
         data = path.read_bytes()
@@ -355,8 +385,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(APP, "text/html; charset=utf-8")
         if url.path in ("/history", "/history/", "/history.html"):
             return self.send_file(HISTORY, "text/html; charset=utf-8")
-        if url.path in ("/accuracy", "/accuracy/", "/label.html"):
-            return self.send_file(LABEL, "text/html; charset=utf-8")
         if url.path == "/api/history":
             return self.history(q)
         if url.path in ("/api/summary", "/api/summary/export"):
@@ -415,6 +443,18 @@ class Handler(BaseHTTPRequestHandler):
                 set_source(sess, q)
                 events = stamp(sess, sess.tracker.flush(fnum(q, "t", time.monotonic())))
             return self.send_json({"events": events})
+        if url.path == "/api/review":
+            body = self.read_json()
+            if body is None:
+                return None
+            try:
+                STORE.add_review(str(body.get("event_id", "")), str(body.get("date", "")), str(body.get("action", "")),
+                                 body.get("plate"), str(body.get("by") or ""))
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            env = STORE.find_event(body["event_id"], body["date"])
+            return self.send_json(lpr_history.row(env, lambda u: STORE.capture_path(u) is not None,
+                                                  STORE.load_reviews().get(body["event_id"]), watchlist_set()))
         if url.path == "/api/config":
             # JSON only: a cross-site page can't send that without a CORS preflight, which this server
             # never answers, so other websites can't change the watchlist or the camera link.

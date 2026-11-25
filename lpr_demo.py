@@ -176,9 +176,13 @@ class PlateTracker:
 
     @staticmethod
     def _alternatives(tr, plate, limit=2):
-        """Other plates the reads suggested, best first: [{"plate", "score", "reads"}]."""
-        others = sorted(((t, c) for t, c in tr["cands"].items() if t != plate), key=lambda kv: (-kv[1][0], kv[0]))
-        return [{"plate": t, "score": round(c[0], 2), "reads": c[1]} for t, c in others[:limit]]
+        """Other plates the reads suggested, best first: [{"plate", "score", "reads", "clear"}]. Other
+        clear ("green") readings come first, so a disagreeing green read is always shown."""
+        green = {x: tr["clear_texts"].count(x) for x in set(tr["clear_texts"])}
+        others = sorted(((t, c) for t, c in tr["cands"].items() if t != plate),
+                        key=lambda kv: (-green.get(kv[0], 0), -kv[1][0], kv[0]))
+        return [{"plate": t, "score": round(c[0], 2), "reads": c[1], "clear": green.get(t, 0)}
+                for t, c in others[:max(limit, sum(1 for t in green if t != plate))]]
 
     def _event(self, tr, t, text, conf, votes, grade, reads):
         b = tr["best_r"]
@@ -188,6 +192,8 @@ class PlateTracker:
               "alternatives": self._alternatives(tr, text)}
         if "crop" in b:  # set by callers that want a thumbnail of the best read
             ev["crop"] = b["crop"]
+        if "scene" in b:  # wider view for a person to check the plate (lpr_web)
+            ev["scene"] = b["scene"]
         return ev
 
     def _emit(self, tr, text, conf, votes, t, events, grade="confirmed"):
@@ -220,13 +226,21 @@ class PlateTracker:
         if self._try_confirm(tr, t, events):
             return
         tr["reported"] = True
-        if self.report_unread and not tr["repeat"] and tr["n"] >= 2:
+        # a plate read clearly ("green box") is always logged, even if it was seen in a single frame
+        if self.report_unread and not tr["repeat"] and (tr["n"] >= 2 or tr["clear_texts"]):
             self._grade(tr, t, events)
 
     def _grade(self, tr, t, events):
         """A vehicle seen in >= 2 frames that wasn't confirmed: log it as "likely" or "check" (class doc)."""
         cands = tr["cands"]
-        win = max(cands.items(), key=lambda kv: (kv[1][0], kv[1][2]))[0] if cands else None
+        if tr["clear_texts"]:
+            # Green reads win (user request 2026-11-25: every green box is logged): the green reading
+            # seen most often, then the one with most support from all good reads. Logged as "likely"
+            # because it wasn't confirmed; other green readings are listed as alternatives.
+            green = {x: tr["clear_texts"].count(x) for x in set(tr["clear_texts"])}
+            win = max(green, key=lambda x: (green[x], cands.get(x, [0.0, 0, 0.0])[0], cands.get(x, [0.0, 0, 0.0])[2]))
+        else:
+            win = max(cands.items(), key=lambda kv: (kv[1][0], kv[1][2]))[0] if cands else None
         if win:
             score, count, best = cands[win]
             clear_for_win = sum(1 for x in tr["clear_texts"] if x == win)
@@ -234,6 +248,13 @@ class PlateTracker:
             # without a clear read, only a solid majority of good reads counts (eval_tracking: 2 agreeing
             # reads gave 'likely' near-misses like KLC4391 for NIC4391)
             if clear_for_win >= 1 or (count >= 3 and count >= 0.6 * good_total):
+                # A fragment of a car (e.g. one green frame as it slides in) whose plate another track that
+                # is still open has also read: leave it to that track, which may confirm it. Otherwise the
+                # fragment's "likely" would block the confirmed log through the repeat window.
+                if any(o is not tr and not o["reported"] and (win in o["clear_texts"] or win in o["cands"])
+                       for o in self.tracks):
+                    tr["repeat"] = True
+                    return
                 if t - self.last_reported.get(win, -1e9) < self.ttl:
                     tr["repeat"] = True  # the same vehicle was already logged
                     return
@@ -338,6 +359,27 @@ def crop_b64(img, box, pad=4):
     if crop.size == 0:
         return None
     ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None
+
+
+def scene_b64(img, box, max_w=640):
+    """A wider view around the plate (about 4x its width, the car around it) for a person to check
+    the read: the tight crop is exactly what the model saw, often too small for eyes."""
+    x1, y1, x2, y2 = box
+    h, w = img.shape[:2]
+    bw, bh = max(1, x2 - x1), max(1, y2 - y1)
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    half_w = max(bw * 2.2, 80)
+    half_h = max(half_w * 0.56, bh * 2)
+    xa, xb = int(max(0, cx - half_w)), int(min(w, cx + half_w))
+    ya, yb = int(max(0, cy - half_h)), int(min(h, cy + half_h))
+    view = img[ya:yb, xa:xb]
+    if view.size == 0:
+        return None
+    scale = max_w / view.shape[1]
+    view = cv2.resize(view, (max_w, max(1, int(view.shape[0] * scale))),
+                      interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 88])
     return "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None
 
 

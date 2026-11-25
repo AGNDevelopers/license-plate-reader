@@ -30,7 +30,7 @@ CONDITIONS = {"day": (1.0, 0.0, 0.0), "dusk": (0.6, 0.6, 0.08), "night": (0.35, 
 
 
 def render(img, u, bri, blur, noise, rng):
-    """One frame of a pass at progress u in [0, 1] (like the web app's drive-by demo)."""
+    """One frame of a pass at progress u in [0, 1]."""
     dx = (1 - u / 0.12) * W if u < 0.12 else -((u - 0.88) / 0.12) * W if u > 0.88 else 0.0
     zoom = 0.95 + 0.3 * u
     s = max(W / img.shape[1], H / img.shape[0]) * zoom

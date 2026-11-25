@@ -10,8 +10,8 @@
 .tool { padding-block: 22px 40px; display: grid; gap: 18px; }
 
 /* source tabs: compact light tiles */
-.modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 820px) { .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 820px) { .modes { grid-template-columns: minmax(0, 1fr); } }
 .mode { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r-sm); border: 0;
   cursor: pointer; text-align: left; color: var(--tile-ink); background: linear-gradient(180deg, var(--tile-top), var(--tile-bot));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 4px 14px rgba(0,0,0,.25); opacity: .78; transition: opacity .15s; }
@@ -32,10 +32,6 @@
 .bar .hint { color: var(--muted); font-size: 14px; margin-right: auto; }
 
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
-.seg button { border: 0; background: none; padding: 7px 12px; cursor: pointer; font-size: 13px; color: var(--muted); }
-.seg button + button { border-left: 1px solid var(--line); }
-.seg button:hover { color: var(--text); background: var(--panel-2); }
-.seg button.on { background: var(--steel); color: #fff; }
 
 .stage { position: relative; background: var(--stage); border-radius: 8px; overflow: hidden; min-height: 300px; display: grid; place-items: center; border: 1px solid #000; }
 .stage canvas, .stage img.feed { display: block; width: 100%; height: auto; max-height: 64vh; object-fit: contain; }
@@ -67,9 +63,6 @@
 .summary span { color: var(--muted); font: 400 13.5px var(--f-body); text-transform: none; letter-spacing: 0; margin-left: 8px; }
 .muted { color: var(--muted); font-size: 13.5px; }
 
-details.tune summary { cursor: pointer; color: var(--muted); font-size: 13.5px; width: max-content; }
-details.tune summary:hover { color: var(--text); }
-.sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 22px; padding-top: 14px; }
 
 .field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-size: 14px; }
 .field output { color: var(--steel-hi); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -207,6 +200,13 @@ details.perf[open] summary { margin-bottom: 10px; }
 #feed li.g-confirmed { border-left-color: var(--good); }
 #feed li.g-likely { border-left-color: var(--warn); }
 #feed .alts { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.grade.reviewed { background: var(--steel-soft); color: var(--steel-hi); }
+.grade.dismissed { background: var(--panel-2); color: var(--muted); }
+#feed li.g-reviewed { border-left-color: var(--steel-hi); }
+#feed li.g-dismissed { border-left-color: var(--line); opacity: .7; }
+#feed .checkbtn { margin-top: 6px; padding: 4px 10px; border: 1px solid rgba(233, 169, 71, .55); color: var(--warn); }
+#feed .checkbtn:hover { background: var(--warn-soft); color: var(--warn); }
+#reviewBtn { width: 100%; }
 #feed .alts .guess { color: var(--text); font: 600 13px var(--f-plate); letter-spacing: 1px; }
 #feed li.unread { border-left-color: var(--warn); }
 #feed li.watch { border-left-color: #e5534b; background: rgba(229, 83, 75, .08); }
@@ -228,7 +228,7 @@ details.perf[open] summary { margin-bottom: 10px; }
 <header class="nav gutter">
   <div class="inner">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">ABC</span><span class="xt xt-b">Plate Reader</span></a>
-    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app" aria-current="page">Reader</a><a href="/history">History</a><a href="/accuracy">Accuracy</a></nav>
+    <nav class="nav-links" aria-label="Site"><a href="/">Home</a><a href="/app" aria-current="page">Reader</a><a href="/history">History</a></nav>
     <div class="nav-end">
       <div class="status" aria-live="polite"><span class="dot" id="srvDot"></span><span id="srvText">Starting…</span></div>
       <button class="btn primary" id="settingsBtn" aria-haspopup="dialog">
@@ -245,9 +245,6 @@ details.perf[open] summary { margin-bottom: 10px; }
       <button class="mode tab" role="tab" data-view="samples" data-hash="photos" aria-selected="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
         <span><b>Photos</b><small>Sample or uploaded images</small></span></button>
-      <button class="mode tab" role="tab" data-view="sim" data-hash="drive-by" aria-selected="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r="1"/><circle cx="16.5" cy="13" r="1"/><path d="M10 13h4"/></svg>
-        <span><b>Drive-by demo</b><small>Simulated traffic</small></span></button>
       <button class="mode tab" role="tab" data-view="video" data-hash="video" aria-selected="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>
         <span><b>Video &amp; webcam</b><small>Clips or this computer</small></span></button>
@@ -272,38 +269,6 @@ details.perf[open] summary { margin-bottom: 10px; }
           </div>
           <div class="strip" id="gallery"></div>
           <div class="result" id="sampleResults"></div>
-        </div>
-
-        <!-- DRIVE-BY -->
-        <div class="view" id="view-sim">
-          <div class="bar">
-            <button class="btn primary" id="simPlay">Start</button>
-            <button class="btn" id="simReset">Restart</button>
-            <span class="hint" style="margin-right:0;margin-left:auto">Conditions</span>
-            <div class="seg" id="presetSeg">
-              <button data-preset="day" class="on">Day</button>
-              <button data-preset="dusk">Dusk</button>
-              <button data-preset="night">Night</button>
-              <button data-preset="rough">Poor camera</button>
-            </div>
-          </div>
-          <div class="stage" id="simStage">
-            <canvas id="simOut" width="960" height="540"></canvas>
-            <div class="live paused" id="simBadge">Paused</div>
-            <div class="inset"><canvas id="simLive" width="960" height="540"></canvas><span>Camera view</span></div>
-          </div>
-          <details class="tune">
-            <summary>Adjust the scene</summary>
-            <div class="sliders">
-              <div class="field"><label for="c-dur">Time per car</label><output id="o-dur"></output><input type="range" id="c-dur" min="2" max="10" step="0.5" value="4"></div>
-              <div class="field"><label for="c-bri">Light</label><output id="o-bri"></output><input type="range" id="c-bri" min="0.15" max="1.4" step="0.05" value="1"></div>
-              <div class="field"><label for="c-blur">Blur</label><output id="o-blur"></output><input type="range" id="c-blur" min="0" max="6" step="0.25" value="0"></div>
-              <div class="field"><label for="c-noise">Grain</label><output id="o-noise"></output><input type="range" id="c-noise" min="0" max="0.6" step="0.02" value="0"></div>
-              <div class="field"><label for="c-tilt">Camera angle</label><output id="o-tilt"></output><input type="range" id="c-tilt" min="-20" max="20" step="1" value="0"></div>
-              <div class="field"><label for="c-dist">Distance</label><output id="o-dist"></output><input type="range" id="c-dist" min="0.4" max="1.2" step="0.05" value="1"></div>
-            </div>
-          </details>
-          <p class="muted" style="margin:0">Sample cars pass a virtual camera on a loop. Each car should appear once in the plate log.</p>
         </div>
 
         <!-- VIDEO / WEBCAM -->
@@ -402,6 +367,10 @@ details.perf[open] summary { margin-bottom: 10px; }
             <button data-grade="confirmed" aria-pressed="false" title="Read clearly several times, all agreeing">Confirmed <i>0</i></button>
             <button data-grade="likely" aria-pressed="false" title="Probably this plate, but not confirmed. Please check the picture.">Likely <i>0</i></button>
             <button data-grade="check" aria-pressed="false" title="The plate couldn't be read. Check the picture.">Needs check <i>0</i></button>
+            <button data-grade="reviewed" aria-pressed="false" title="Checked by a person: confirmed or corrected">Checked <i>0</i></button>
+          </div>
+          <div>
+            <button class="btn primary" id="reviewBtn" hidden>Check uncertain plates</button>
           </div>
           <ul id="feed"><li class="emptyfeed">Plates appear here as vehicles are recognized.</li></ul>
           <p class="muted" style="margin:0;font-size:12.5px">Every vehicle is logged when it leaves the frame (or after about 3 seconds of clear reads). <b>Confirmed</b>: read clearly several times, all agreeing. <b>Likely</b>: the best choice from all its reads, please check. <b>Needs check</b>: couldn't be read.</p>
@@ -423,6 +392,7 @@ details.perf[open] summary { margin-bottom: 10px; }
     <div class="dlg-head"><h2 id="detailsTitle">Plate event</h2><button class="btn ghost" id="detailsClose">Close</button></div>
     <div class="dt-top"><div id="dt-thumb" class="dt-thumb"></div><div id="dt-plate"></div></div>
     <dl id="dt-rows" class="dt-rows"></dl>
+    <div id="dt-review"></div>
     <details class="adv"><summary>Event record (for the security platform)</summary>
       <pre id="dt-json" class="dt-json"></pre></details>
   </div>
@@ -488,6 +458,7 @@ details.perf[open] summary { margin-bottom: 10px; }
   </div>
 </dialog>
 
+<script src="/assets/review.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -496,9 +467,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* ---------------- settings ---------------- */
 const pct = (v) => Math.round(v * 100) + "%";
 const fmt = { det: pct, ocr: (v) => (v * 100).toFixed(1).replace(/\.0$/, "") + "%", votes: (v) => v,
-  ttl: (v) => (+v === 0 ? "off" : v < 60 ? v + " sec" : (v / 60).toFixed(v % 60 ? 1 : 0) + " min"),
-  dur: (v) => v + " sec", bri: pct, blur: (v) => (+v === 0 ? "none" : v), noise: (v) => (+v === 0 ? "none" : pct(v)),
-  tilt: (v) => v + "°", dist: (v) => (v >= 1 ? "near" : v >= 0.7 ? "medium" : "far") };
+  ttl: (v) => (+v === 0 ? "off" : v < 60 ? v + " sec" : (v / 60).toFixed(v % 60 ? 1 : 0) + " min") };
 document.querySelectorAll('input[type="range"]').forEach((el) => {
   const key = el.id.split("-")[1], out = $("o-" + key);
   const upd = () => out && (out.textContent = fmt[key] ? fmt[key](+el.value) : el.value);
@@ -643,14 +612,17 @@ function agoText(ms) {
   return s < 10 ? "just now" : s < 60 ? `${s} sec ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
 }
 function renderActivity() {
-  const logged = allEvents.filter((e) => !e.unread), unread = allEvents.length - logged.length;
+  const live = allEvents.filter((e) => e.status !== "dismissed");
+  const logged = live.filter((e) => e.status !== "check"), unread = live.length - logged.length;
   const unique = new Set(logged.map((e) => e.plate)).size, returning = logged.length - unique;
-  const nConf = allEvents.filter((e) => e.grade === "confirmed").length, nLikely = allEvents.filter((e) => e.grade === "likely").length;
+  const nConf = live.filter((e) => e.status === "confirmed").length, nLikely = live.filter((e) => e.status === "likely").length;
   $("st-events").textContent = allEvents.length; $("st-count").textContent = allEvents.length;
   $("st-events-sub").textContent = allEvents.length ? `Vehicles logged · ${nConf} confirmed` : "Vehicles logged";
   $("st-unread-sub").textContent = nLikely + unread ? `Need checking · ${nLikely} likely, ${unread} unreadable` : "Need checking";
-  for (const g of ["all", "confirmed", "likely", "check"]) {
-    const n = g === "all" ? allEvents.length : allEvents.filter((e) => e.grade === g).length;
+  const todo = nLikely + unread;
+  $("reviewBtn").hidden = !todo; $("reviewBtn").textContent = `Check uncertain plates (${todo})`;
+  for (const g of ["all", "confirmed", "likely", "check", "reviewed"]) {
+    const n = g === "all" ? allEvents.length : allEvents.filter((e) => e.status === g).length;
     const b = document.querySelector(`[data-grade="${g}"] i`); if (b) b.textContent = n;
   }
   $("st-unique").textContent = unique;
@@ -741,45 +713,90 @@ function addEvents(events, source) {
     if (!ev.wall) { const d = new Date(ev.epochMs); ev.wall = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
     ev.watch = ev.reason === "plate_watchlist_hit";
     ev.grade = ev.grade || (ev.unread ? "check" : "confirmed");
-    const alts = (ev.alternatives || []).map((a) => a.plate).filter(Boolean);
+    ev.status = ev.grade;  // becomes "reviewed" / "dismissed" once a person checks it
+    ev.read = ev.plate;    // the reader's own read, kept when a person corrects the plate
     allEvents.push(ev); if (!ev.unread) stats.events++;
     const li = document.createElement("li");
-    li.className = `g-${ev.grade}${ev.unread ? " unread" : ""}${ev.watch ? " watch" : ""}`;
-    li.dataset.plate = [ev.plate, ...alts].map(normPlate).join(" ");
-    li.dataset.grade = ev.grade;
-    li.title = GRADE_HELP[ev.grade] + " Click for details.";
     li.tabIndex = 0; li.setAttribute("role", "button");
     li.onclick = () => showDetails(ev);
     li.onkeydown = (k) => { if (k.key === "Enter" || k.key === " ") { k.preventDefault(); showDetails(ev); } };
-    const sure = Math.floor(ev.ocr_conf * 100);
-    const orAlts = alts.length ? `<div class="alts">or ${alts.map(esc).join(", ")}</div>` : "";
-    const head = ev.unread
-      ? `<span class="grade check">Needs a manual check</span><div class="alts">Best guess <b class="guess">${esc(ev.plate || "none")}</b>${alts.length ? `, or ${alts.map(esc).join(", ")}` : ""}</div>`
-      : `<span class="plate">${esc(ev.plate)}</span> <span class="grade ${ev.grade}">${ev.grade === "likely" ? "Likely · please check" : "Confirmed"}</span>${ev.grade === "likely" ? orAlts : ""}`;
-    li.innerHTML = `${ev.crop ? `<img src="${ev.crop}" alt="">` : "<span></span>"}
-      <div>${head}
-      <div class="meta">${ev.watch ? `<span class="flag">⚑ ${ev.grade === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${ev.unread ? "" : `<span class="${ev.grade === "confirmed" ? "sure" : ""}">${sure}% sure</span>`}<span>${esc(ev.wall)}</span><span>${esc(source)}</span>
-        <span>${ev.grade === "confirmed" ? (ev.reads ? `${ev.votes} of ${plural(ev.reads, "view")} agree` : plural(ev.votes, "view")) : `${ev.clear_reads ?? 0} clear of ${plural(ev.reads || 0, "view")}`}</span></div></div>`;
+    ev.li = li;
+    drawEntry(ev);
     feed.prepend(li);
     if (ev.watch) showWatchAlert(ev);
   }
   filterLog(); renderStats();
 }
+function drawEntry(ev) {
+  const li = ev.li, source = ev.source;
+  const alts = (ev.alternatives || []).map((a) => a.plate).filter(Boolean);
+  li.className = `g-${ev.status}${ev.status === "check" ? " unread" : ""}${ev.watch ? " watch" : ""}`;
+  li.dataset.plate = [ev.plate, ev.read, ...alts].map(normPlate).join(" ");
+  li.dataset.grade = ev.status;
+  li.title = (GRADE_HELP[ev.status] || "") + " Click for details.";
+  const sure = Math.floor(ev.ocr_conf * 100);
+  // other green (clearly read) plates for the same car are named as such: the green reads disagreed
+  const greenAlts = (ev.alternatives || []).filter((a) => a.clear).map((a) => a.plate);
+  const otherAlts = alts.filter((a) => !greenAlts.includes(a));
+  const orAlts = alts.length ? `<div class="alts">${greenAlts.length ? `also read clearly as ${greenAlts.map(esc).join(", ")}` : ""}${greenAlts.length && otherAlts.length ? "; " : ""}${otherAlts.length ? `or ${otherAlts.map(esc).join(", ")}` : ""}</div>` : "";
+  let head;
+  if (ev.status === "reviewed") {
+    const changed = normPlate(ev.plate) !== normPlate(ev.read);
+    head = `<span class="plate">${esc(ev.plate)}</span> <span class="grade reviewed">✓ Checked</span>${changed ? `<div class="alts">corrected by a person; the reader read ${esc(ev.read || "nothing")}</div>` : `<div class="alts">confirmed by a person</div>`}`;
+  } else if (ev.status === "dismissed") {
+    head = `<span class="grade dismissed">Not a plate</span><div class="alts">marked by a person; the reader read ${esc(ev.read || "nothing")}</div>`;
+  } else if (ev.status === "check") {
+    head = `<span class="grade check">Needs a manual check</span><div class="alts">Best guess <b class="guess">${esc(ev.plate || "none")}</b>${alts.length ? `, or ${alts.map(esc).join(", ")}` : ""}</div>`;
+  } else {
+    head = `<span class="plate">${esc(ev.plate)}</span> <span class="grade ${ev.status}">${ev.status === "likely" ? "Likely · please check" : "Confirmed"}</span>${ev.status === "likely" ? orAlts : ""}`;
+  }
+  const tail = ev.status === "likely" || ev.status === "check"
+    ? `<button class="btn ghost checkbtn" data-check>Check now</button>` : "";
+  li.innerHTML = `${ev.crop ? `<img src="${ev.crop}" alt="">` : "<span></span>"}
+    <div>${head}
+    <div class="meta">${ev.watch ? `<span class="flag">⚑ ${ev.status === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${ev.status === "check" || ev.status === "dismissed" || ev.status === "reviewed" ? "" : `<span class="${ev.status === "confirmed" ? "sure" : ""}">${sure}% sure</span>`}<span>${esc(ev.wall)}</span><span>${esc(source)}</span>
+      <span>${ev.grade === "confirmed" ? (ev.reads ? `${ev.votes} of ${plural(ev.reads, "view")} agree` : plural(ev.votes, "view")) : `${ev.clear_reads ?? 0} clear of ${plural(ev.reads || 0, "view")}`}</span></div>${tail}</div>`;
+  li.querySelector("[data-check]")?.addEventListener("click", (e) => { e.stopPropagation(); reviewEvents([ev]); });
+}
+/* ---- a person's check (web/review.js) ---- */
+function reviewItem(ev) {
+  return { event_id: ev.envelope?.event_id, date: ev.date, read: ev.read, status: ev.status, review: ev.review,
+    alternatives: (ev.alternatives || []).map((a) => a.plate).filter(Boolean),
+    alternatives_clear: (ev.alternatives || []).filter((a) => a.clear).map((a) => a.plate),
+    thumb: ev.thumb || ev.crop, scene: ev.scene_url, time: ev.wall, camera: ev.envelope?.camera?.name || ev.source, ev };
+}
+function reviewEvents(list) {
+  const items = list.map(reviewItem).filter((x) => x.event_id);
+  if (!items.length) return;
+  PlateReview.open(items, { onSaved(it, row) {
+    const ev = it.ev;
+    ev.status = row.status; ev.review = row.review; ev.plate = row.plate;
+    if (row.watch && !ev.watch) { ev.watch = true; showWatchAlert(ev); }
+    if (row.status === "dismissed") ev.watch = false;
+    drawEntry(ev); filterLog(); renderStats();
+  } });
+}
+$("reviewBtn").onclick = () => reviewEvents(allEvents.filter((e) => e.status === "likely" || e.status === "check").reverse());
 const REASON_TEXT = { plate_read: "Plate read", plate_watchlist_hit: "Watchlist plate", plate_unreadable: "Plate unreadable" };
-const GRADE_TEXT = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check" };
+const GRADE_TEXT = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check",
+  reviewed: "Checked by a person", dismissed: "Not a plate (marked by a person)" };
 const GRADE_HELP = { confirmed: "Confirmed: read clearly several times, all agreeing.",
   likely: "Likely: the best choice from all the reads, but not confirmed. Please check the picture.",
-  check: "Needs a manual check: the plate couldn't be read. Check the picture." };
+  check: "Needs a manual check: the plate couldn't be read. Check the picture.",
+  reviewed: "Checked by a person.", dismissed: "Marked by a person as not a plate." };
 const ACTION_TEXT = { voice_alert: (a) => a.text ? `Announce on the speaker: "${a.text}"` : "Play an alert tone",
   nx_bookmark: (a) => `Bookmark ${Math.round(a.duration_ms / 1000)} s of video on the camera timeline`,
   escalate: (a) => `Email ${a.recipients.join(", ")}` };
 function showDetails(ev) {
   const env = ev.envelope;
   $("dt-thumb").innerHTML = ev.thumb || ev.crop ? `<img src="${esc(ev.thumb || ev.crop)}" alt="Plate picture">` : "";
-  $("dt-plate").innerHTML = ev.unread ? `<span class="unread-label">Plate unreadable</span>` : `<span class="plate">${esc(ev.plate)}</span>`;
+  if (ev.scene_url) $("dt-thumb").innerHTML += `<img src="${esc(ev.scene_url)}" alt="The vehicle" style="height:90px">`;
+  $("dt-plate").innerHTML = ev.status === "check" ? `<span class="unread-label">Plate unreadable</span>`
+    : ev.status === "dismissed" ? `<span class="unread-label">Not a plate</span>` : `<span class="plate">${esc(ev.plate)}</span>`;
   const acts = env ? env.requested_actions.map((a) => (ACTION_TEXT[a.type] || (() => a.type))(a)) : [];
   $("dt-rows").innerHTML = [
-    ["Clarity", `<span class="grade ${ev.grade}">${GRADE_TEXT[ev.grade]}</span><br><span class="muted">${GRADE_HELP[ev.grade]}</span>`],
+    ["Clarity", `<span class="grade ${ev.status}">${GRADE_TEXT[ev.status]}</span><br><span class="muted">${GRADE_HELP[ev.status]}</span>`],
+    ["Read by the camera", ev.status === "reviewed" || ev.status === "dismissed" ? esc(ev.read || "nothing") : null],
     ["Other possible plates", (ev.alternatives || []).length ? ev.alternatives.map((a) => esc(a.plate)).join(", ") : null],
     ["Type", env ? REASON_TEXT[env.reason_code] || env.reason_code : "–"],
     ["Seen", `${esc(ev.date || "")} ${esc(ev.wall || "")}`],
@@ -789,6 +806,9 @@ function showDetails(ev) {
     ["Alerts", acts.length ? acts.map(esc).join("<br>") : "None (logged only)"],
   ].filter((r) => r[1] !== null).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   $("dt-json").textContent = env ? JSON.stringify(env, null, 2) : "No event record (older entry).";
+  $("dt-review").innerHTML = env ? `<button class="btn ${ev.status === "likely" || ev.status === "check" ? "primary" : ""}" id="dtCheck">${
+    ev.status === "reviewed" || ev.status === "dismissed" ? "Change my check" : ev.status === "confirmed" ? "Correct this plate" : "Check / correct this plate"}</button>` : "";
+  $("dtCheck")?.addEventListener("click", () => { $("details").close(); reviewEvents([ev]); });
   $("details").showModal();
 }
 function showWatchAlert(ev) {
@@ -824,8 +844,8 @@ $("exportBtn").onclick = () => {
 };
 $("exportCsv").onclick = () => {  // opens directly in Excel / Google Sheets
   const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [["Date", "Time", "Plate", "Clarity", "Result", "Certainty %", "Other possible plates", "Source", "Watchlist", "Views"]];
-  for (const e of allEvents) rows.push([eventDate(e), e.wall, e.plate, GRADE_TEXT[e.grade].replace(" · ", " - "), e.unread ? "Unreadable - check manually" : "Logged",
+  const rows = [["Date", "Time", "Plate", "Clarity", "Read by camera", "Result", "Certainty %", "Other possible plates", "Source", "Watchlist", "Views"]];
+  for (const e of allEvents) rows.push([eventDate(e), e.wall, e.plate, GRADE_TEXT[e.status].replace(" · ", " - "), e.read, e.unread ? "Unreadable - check manually" : "Logged",
     e.unread ? "" : Math.floor(e.ocr_conf * 100), (e.alternatives || []).map((a) => a.plate).join(" "), e.source,
     e.watch ? (e.grade === "likely" ? "Possible" : "Yes") : "",
     e.grade === "confirmed" ? (e.reads ? `${e.votes} of ${e.reads} agree` : e.votes) : `${e.clear_reads ?? 0} clear of ${e.reads || 0}`]);
@@ -833,7 +853,7 @@ $("exportCsv").onclick = () => {  // opens directly in Excel / Google Sheets
 };
 document.addEventListener("click", (e) => { const m = $("exportMenu"); if (m.open && !m.contains(e.target)) m.open = false; });
 
-/* ---------------- source tabs (+ #photos #drive-by #video #camera links) ---------------- */
+/* ---------------- source tabs (+ #photos #video #camera links) ---------------- */
 let loopToken = 0; // bump to stop any running frame loop
 const stoppers = [];
 function showMode(name) {
@@ -909,73 +929,6 @@ sst.addEventListener("dragover", (e) => { e.preventDefault(); sst.classList.add(
 sst.addEventListener("dragleave", () => sst.classList.remove("drop"));
 sst.addEventListener("drop", (e) => { e.preventDefault(); sst.classList.remove("drop");
   const f = e.dataTransfer.files[0]; if (f && f.type.startsWith("image/")) runBlob(f, null).catch((er) => setServer("err", er.message)); });
-
-/* ================= DRIVE-BY ================= */
-const sim = { playing: false, t: 0, last: 0, imgs: [], session: newSession(), noise: null };
-const simLive = $("simLive"), simOut = $("simOut"), simStaging = document.createElement("canvas");
-simStaging.width = 960; simStaging.height = 540;
-const presets = { day: { bri: 1, blur: 0, noise: 0 }, dusk: { bri: 0.55, blur: 0.5, noise: 0.12 },
-  night: { bri: 0.28, blur: 1, noise: 0.3 }, rough: { bri: 0.9, blur: 2.5, noise: 0.2, tilt: 12 } };
-document.querySelectorAll("[data-preset]").forEach((b) => b.onclick = () => {
-  document.querySelectorAll("[data-preset]").forEach((x) => x.classList.toggle("on", x === b));
-  const p = { tilt: 0, ...presets[b.dataset.preset] };
-  for (const [k, v] of Object.entries(p)) { const el = $("c-" + k); el.value = v; el.dispatchEvent(new Event("input")); }
-});
-["c-bri", "c-blur", "c-noise", "c-tilt"].forEach((id) => $(id).addEventListener("input", (e) => {
-  if (e.isTrusted) document.querySelectorAll("[data-preset]").forEach((x) => x.classList.remove("on"));
-}));
-function makeNoise() {
-  const c = document.createElement("canvas"); c.width = c.height = 256; const x = c.getContext("2d"), d = x.createImageData(256, 256);
-  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
-  x.putImageData(d, 0, 0); return c;
-}
-async function loadSimImages() {
-  if (sim.imgs.length || !samples.length) return;
-  sim.imgs = await Promise.all(samples.map(async (s) => createImageBitmap(await (await fetch(s.url)).blob())));
-  sim.noise = makeNoise();
-}
-function renderScene(ctx, t) {
-  const W = 960, H = 540, n = sim.imgs.length; if (!n) return;
-  const dur = +$("c-dur").value, k = Math.floor(t / dur), local = (t % dur) / dur, img = sim.imgs[k % n];
-  const dist = +$("c-dist").value, tilt = +$("c-tilt").value * Math.PI / 180;
-  let dx = 0; if (local < 0.12) dx = (1 - local / 0.12) * W; else if (local > 0.88) dx = -((local - 0.88) / 0.12) * W;
-  const zoom = dist * (0.95 + 0.3 * local), cover = Math.max(W / img.width, H / img.height) * zoom;
-  ctx.save(); ctx.fillStyle = "#2b2f33"; ctx.fillRect(0, 0, W, H);
-  ctx.filter = `brightness(${$("c-bri").value}) blur(${$("c-blur").value}px)`;
-  ctx.translate(W / 2 + dx, H / 2); ctx.rotate(tilt); ctx.drawImage(img, -img.width * cover / 2, -img.height * cover / 2, img.width * cover, img.height * cover);
-  ctx.restore();
-  const nz = +$("c-noise").value;
-  if (nz > 0) { ctx.save(); ctx.globalAlpha = nz; ctx.globalCompositeOperation = "overlay";
-    ctx.translate(-Math.random() * 256, -Math.random() * 256); ctx.fillStyle = ctx.createPattern(sim.noise, "repeat"); ctx.fillRect(0, 0, W + 256, H + 256); ctx.restore(); }
-  const clock = new Date(Date.UTC(2026, 0, 1, 8, 0, 0) + t * 1000).toISOString().slice(11, 19);
-  ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.fillRect(0, H - 26, 176, 26); ctx.fillStyle = "#fff"; ctx.font = "13px ui-monospace, Consolas, monospace";
-  ctx.fillText(`CAM 01  ${clock}`, 10, H - 9);
-}
-function simTick(ts) {
-  if (sim.playing) sim.t += Math.min(0.1, (ts - sim.last) / 1000);
-  sim.last = ts; renderScene(simLive.getContext("2d"), sim.t);
-  requestAnimationFrame(simTick);
-}
-async function simLoop(token) {
-  while (sim.playing && token === loopToken) {
-    const t = sim.t; simStaging.getContext("2d").drawImage(simLive, 0, 0);
-    try {
-      const res = await detect(await canvasBlob(simStaging), { session: sim.session, t: t.toFixed(3), source: "sim" });
-      if (token !== loopToken) break;
-      recordFrame(res); drawFrame(simOut, simStaging, res.results); addEvents(res.events, "Drive-by demo");
-      $("simBadge").textContent = liveStatus(res.results);
-    } catch (e) { setServer("err", e.message); await sleep(1000); }
-  }
-}
-function simSetPlaying(on) {
-  sim.playing = on; $("simPlay").textContent = on ? "Pause" : "Start";
-  $("simBadge").classList.toggle("paused", !on);
-  if (on) { $("simBadge").textContent = "Live · watching"; simLoop(++loopToken); } else $("simBadge").textContent = "Paused";
-}
-$("simPlay").onclick = async () => { await loadSimImages(); simSetPlaying(!sim.playing); };
-$("simReset").onclick = async () => { simSetPlaying(false); sim.t = 0; sim.session = newSession(); await resetSession(sim.session); resetStats();
-  simOut.getContext("2d").clearRect(0, 0, simOut.width, simOut.height); };
-stoppers.push(() => sim.playing && simSetPlaying(false));
 
 /* ================= VIDEO / WEBCAM ================= */
 const video = $("video"), vid = { session: null, webcam: false, stream: null, staging: document.createElement("canvas") };
@@ -1158,13 +1111,11 @@ stoppers.push(() => strm.poll && stopStream());
   applySettings(saved); loadConfig(saved.watch).then(() => { if (saved.watch) saveSettings(); }); }
 renderStats();
 routeHash();
-loadSamples().then(loadSimImages).then(() => {
-  // Shortcuts: #sim starts the drive-by demo, #runall tests all photos.
-  if (location.hash === "#sim") { showMode("sim"); $("simPlay").click(); }
+loadSamples().then(() => {
+  // Shortcuts: #runall tests all photos, #webcam starts the webcam.
   if (location.hash === "#runall") $("runAll").click();
   if (location.hash === "#webcam") { showMode("video"); startWebcam(); }
 });
-requestAnimationFrame(simTick);
 </script>
 </body>
 </html>

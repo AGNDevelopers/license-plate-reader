@@ -255,7 +255,7 @@ def build_plate_event(ev, config, *, first_seen_ms, last_seen_ms, linked, source
                "first_seen": iso_utc(first_seen_ms), "last_seen": iso_utc(last_seen_ms),
                # clarity grade (lpr_demo.PlateTracker): confirmed | likely (please check) | check (manual)
                "grade": grade, "clear_reads": ev.get("clear_reads"),
-               "alternatives": [{"plate": normalize_plate(a.get("plate")), "score": a.get("score")}
+               "alternatives": [{"plate": normalize_plate(a.get("plate")), "score": a.get("score"), "clear": a.get("clear", 0)}
                                 for a in (ev.get("alternatives") or []) if normalize_plate(a.get("plate"))][:3]}
     if ev.get("frame") is not None:
         context["frame"] = ev["frame"]  # video frame number (lpr_demo.py)
