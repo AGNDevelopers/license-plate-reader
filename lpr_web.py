@@ -9,7 +9,7 @@ Endpoints
     GET  /app                   web/app.html (the tool; #photos #drive-by #video #camera, #sim / #runall auto-start)
     GET  /history               web/history.html (search past days; #summary = daily summary)
     GET  /accuracy              web/label.html (label a video's plates; scored with lpr_score.py)
-    GET  /api/history?plate=&from=&to=&kind=&source=&limit=&offset=   search events/*.jsonl (lpr_history.py)
+    GET  /api/history?plate=&from=&to=&kind=&source=&grade=&limit=&offset=   search events/*.jsonl (lpr_history.py)
     GET  /api/history/export?format=csv|json&<same filters>           download all matches
     GET  /api/summary?day=YYYY-MM-DD&source=   daily summary (lpr_history.daily_summary)
     GET  /api/summary/export?day=&format=csv|json&source=
@@ -308,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             return {x for x in v.split(",") if x} or None
         try:
             res = lpr_history.search(STORE.events, plate=q.get("plate", [""])[0], start=q.get("from", [""])[0],
-                                     end=q.get("to", [""])[0], kinds=csv_set("kind"), sources=csv_set("source"),
+                                     end=q.get("to", [""])[0], kinds=csv_set("kind"), sources=csv_set("source"), grades=csv_set("grade"),
                                      limit=0 if export else min(500, fnum(q, "limit", 100, int)),
                                      offset=0 if export else fnum(q, "offset", 0, int),
                                      capture_exists=lambda url: STORE.capture_path(url) is not None)

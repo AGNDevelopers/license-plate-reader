@@ -88,6 +88,29 @@ def main():
         pp = " ".join(f"{p}:{c}/{w}" for p, (c, w) in sorted(per.items()))
         print(f"{name:31} {correct:>8} {wrong:>6} {missed:>7} {dupes:>6}   {pp}")
 
+    # The app/CLI also report vehicles that aren't confirmed, with a clarity grade (PlateTracker doc).
+    # Per sequence, the best outcome: confirmed right > likely right > likely wrong > check > nothing;
+    # "confirmed wrong" is counted whenever a confirmed event has the wrong plate.
+    print()
+    print("Graded reporting (best mode + report_unread, as in the app), per sequence:")
+    counts = {}
+    for plate, reads in seqs:
+        ev = replay(reads, report="best", min_votes=2, report_unread=True)
+        conf_ok = any(e["grade"] == "confirmed" and e["plate"] == plate for e in ev)
+        conf_bad = any(e["grade"] == "confirmed" and e["plate"] != plate for e in ev)
+        lik_ok = any(e["grade"] == "likely" and e["plate"] == plate for e in ev)
+        lik_bad = any(e["grade"] == "likely" and e["plate"] != plate for e in ev)
+        chk = any(e["grade"] == "check" for e in ev)
+        key = ("confirmed, right" if conf_ok else "likely, right" if lik_ok else "likely, wrong" if lik_bad
+               else "needs check" if chk else "nothing logged")
+        counts[key] = counts.get(key, 0) + 1
+        counts["(confirmed wrong)"] = counts.get("(confirmed wrong)", 0) + conf_bad
+        counts["(right plate among alternatives)"] = counts.get("(right plate among alternatives)", 0) + (
+            not conf_ok and not lik_ok and any(a["plate"] == plate for e in ev for a in e.get("alternatives", [])))
+    for k in ("confirmed, right", "likely, right", "likely, wrong", "needs check", "nothing logged",
+              "(confirmed wrong)", "(right plate among alternatives)"):
+        print(f"  {k:<34} {counts.get(k, 0):>4}")
+
 
 if __name__ == "__main__":
     main()

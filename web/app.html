@@ -193,6 +193,21 @@ details.perf[open] summary { margin-bottom: 10px; }
 
 /* plate log extras */
 .search { flex: none; width: 100%; padding: 8px 12px; }
+/* clarity grades (lpr_demo.PlateTracker): confirmed / likely (please check) / needs a manual check */
+.gradef { display: flex; flex-wrap: wrap; gap: 6px; }
+.gradef button { border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); border-radius: 999px; padding: 4px 10px;
+  font-size: 12.5px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.gradef button i { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text); opacity: .8; }
+.gradef button.on { background: var(--steel); border-color: var(--steel); color: #fff; }
+.gradef button.on i { color: #fff; }
+.grade { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 4px; white-space: nowrap; vertical-align: 2px; }
+.grade.confirmed { background: var(--good-soft); color: var(--good); }
+.grade.likely { background: var(--warn-soft); color: var(--warn); }
+.grade.check { background: transparent; color: var(--warn); border: 1px solid rgba(233, 169, 71, .55); }
+#feed li.g-confirmed { border-left-color: var(--good); }
+#feed li.g-likely { border-left-color: var(--warn); }
+#feed .alts { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+#feed .alts .guess { color: var(--text); font: 600 13px var(--f-plate); letter-spacing: 1px; }
 #feed li.unread { border-left-color: var(--warn); }
 #feed li.watch { border-left-color: #e5534b; background: rgba(229, 83, 75, .08); }
 #feed .unread-label { font-weight: 600; color: var(--warn); font-size: 13.5px; }
@@ -343,9 +358,9 @@ details.perf[open] summary { margin-bottom: 10px; }
           <div class="panel-head"><h2 id="actTitle">Activity</h2><span class="sub" id="st-state">Not started</span></div>
           <div class="alertbar" id="watchAlert" role="alert" hidden></div>
           <div class="tiles">
-            <div class="tile lead" title="Vehicles whose plate was read and added to the log"><b id="st-events">0</b><span>Vehicles logged</span></div>
+            <div class="tile lead" title="Every vehicle the reader saw, whatever the clarity of its plate"><b id="st-events">0</b><span id="st-events-sub">Vehicles logged</span></div>
             <div class="tile" title="How many different plates were logged. A car that comes back later is counted once here."><b id="st-unique">0</b><span id="st-unique-sub">Different plates</span></div>
-            <div class="tile" id="unreadTile" title="A vehicle was seen but its plate couldn't be read clearly. Check the picture in the log."><b id="st-unread">0</b><span>Need a manual check</span></div>
+            <div class="tile" id="unreadTile" title="Plates that weren't confirmed: likely ones (please check) and unreadable ones. Check them in the plate log."><b id="st-unread">0</b><span id="st-unread-sub">Need checking</span></div>
             <div class="tile" title="When the most recent vehicle was logged"><b id="st-last">–</b><span id="st-last-sub">Last vehicle</span></div>
           </div>
           <div class="hourly">
@@ -382,8 +397,14 @@ details.perf[open] summary { margin-bottom: 10px; }
             </div>
           </div>
           <input type="search" id="logSearch" class="url search" placeholder="Find a plate" aria-label="Find a plate in the log" autocomplete="off" spellcheck="false">
+          <div class="gradef" role="group" aria-label="Show plates by clarity">
+            <button class="on" data-grade="all" aria-pressed="true">All <i>0</i></button>
+            <button data-grade="confirmed" aria-pressed="false" title="Read clearly several times, all agreeing">Confirmed <i>0</i></button>
+            <button data-grade="likely" aria-pressed="false" title="Probably this plate, but not confirmed. Please check the picture.">Likely <i>0</i></button>
+            <button data-grade="check" aria-pressed="false" title="The plate couldn't be read. Check the picture.">Needs check <i>0</i></button>
+          </div>
           <ul id="feed"><li class="emptyfeed">Plates appear here as vehicles are recognized.</li></ul>
-          <p class="muted" style="margin:0;font-size:12.5px">A plate is logged once it has been read clearly a few times: about 3 seconds in view, or when it leaves the frame.</p>
+          <p class="muted" style="margin:0;font-size:12.5px">Every vehicle is logged when it leaves the frame (or after about 3 seconds of clear reads). <b>Confirmed</b>: read clearly several times, all agreeing. <b>Likely</b>: the best choice from all its reads, please check. <b>Needs check</b>: couldn't be read.</p>
         </section>
       </aside>
     </div>
@@ -624,10 +645,17 @@ function agoText(ms) {
 function renderActivity() {
   const logged = allEvents.filter((e) => !e.unread), unread = allEvents.length - logged.length;
   const unique = new Set(logged.map((e) => e.plate)).size, returning = logged.length - unique;
-  $("st-events").textContent = logged.length; $("st-count").textContent = allEvents.length;
+  const nConf = allEvents.filter((e) => e.grade === "confirmed").length, nLikely = allEvents.filter((e) => e.grade === "likely").length;
+  $("st-events").textContent = allEvents.length; $("st-count").textContent = allEvents.length;
+  $("st-events-sub").textContent = allEvents.length ? `Vehicles logged · ${nConf} confirmed` : "Vehicles logged";
+  $("st-unread-sub").textContent = nLikely + unread ? `Need checking · ${nLikely} likely, ${unread} unreadable` : "Need checking";
+  for (const g of ["all", "confirmed", "likely", "check"]) {
+    const n = g === "all" ? allEvents.length : allEvents.filter((e) => e.grade === g).length;
+    const b = document.querySelector(`[data-grade="${g}"] i`); if (b) b.textContent = n;
+  }
   $("st-unique").textContent = unique;
   $("st-unique-sub").textContent = returning ? `Different plates · ${returning} returned` : "Different plates";
-  $("st-unread").textContent = unread; $("unreadTile").classList.toggle("warn", unread > 0);
+  $("st-unread").textContent = nLikely + unread; $("unreadTile").classList.toggle("warn", nLikely + unread > 0);
   const last = logged[logged.length - 1];
   $("st-last").textContent = last ? agoText(Date.now() - last.epochMs) : "–";
   $("st-last-sub").textContent = last ? `Last vehicle · ${last.plate}` : "Last vehicle";
@@ -712,28 +740,36 @@ function addEvents(events, source) {
     ev.source = source; ev.epochMs = ev.epoch ? ev.epoch * 1000 : Date.now();
     if (!ev.wall) { const d = new Date(ev.epochMs); ev.wall = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
     ev.watch = ev.reason === "plate_watchlist_hit";
+    ev.grade = ev.grade || (ev.unread ? "check" : "confirmed");
+    const alts = (ev.alternatives || []).map((a) => a.plate).filter(Boolean);
     allEvents.push(ev); if (!ev.unread) stats.events++;
     const li = document.createElement("li");
-    li.className = ev.unread ? "unread" : ev.watch ? "watch" : "";
-    li.dataset.plate = normPlate(ev.plate);
-    li.title = (ev.unread ? "Vehicle seen but the plate couldn't be read clearly. Check the picture." : `Logged at ${ev.wall}`) + " Click for details.";
+    li.className = `g-${ev.grade}${ev.unread ? " unread" : ""}${ev.watch ? " watch" : ""}`;
+    li.dataset.plate = [ev.plate, ...alts].map(normPlate).join(" ");
+    li.dataset.grade = ev.grade;
+    li.title = GRADE_HELP[ev.grade] + " Click for details.";
     li.tabIndex = 0; li.setAttribute("role", "button");
     li.onclick = () => showDetails(ev);
     li.onkeydown = (k) => { if (k.key === "Enter" || k.key === " ") { k.preventDefault(); showDetails(ev); } };
     const sure = Math.floor(ev.ocr_conf * 100);
+    const orAlts = alts.length ? `<div class="alts">or ${alts.map(esc).join(", ")}</div>` : "";
     const head = ev.unread
-      ? `<span class="unread-label">Plate unreadable</span> <span class="muted">best guess ${esc(ev.plate || "none")}</span>`
-      : `<span class="plate">${esc(ev.plate)}</span>`;
+      ? `<span class="grade check">Needs a manual check</span><div class="alts">Best guess <b class="guess">${esc(ev.plate || "none")}</b>${alts.length ? `, or ${alts.map(esc).join(", ")}` : ""}</div>`
+      : `<span class="plate">${esc(ev.plate)}</span> <span class="grade ${ev.grade}">${ev.grade === "likely" ? "Likely · please check" : "Confirmed"}</span>${ev.grade === "likely" ? orAlts : ""}`;
     li.innerHTML = `${ev.crop ? `<img src="${ev.crop}" alt="">` : "<span></span>"}
       <div>${head}
-      <div class="meta">${ev.watch ? `<span class="flag">⚑ Watchlist</span>` : ""}${ev.unread ? "" : `<span class="sure">${sure}% sure</span>`}<span>${esc(ev.wall)}</span><span>${esc(source)}</span>
-        ${ev.unread ? "" : `<span>${ev.reads ? `${ev.votes} of ${plural(ev.reads, "view")} agree` : plural(ev.votes, "view")}</span>`}</div></div>`;
+      <div class="meta">${ev.watch ? `<span class="flag">⚑ ${ev.grade === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${ev.unread ? "" : `<span class="${ev.grade === "confirmed" ? "sure" : ""}">${sure}% sure</span>`}<span>${esc(ev.wall)}</span><span>${esc(source)}</span>
+        <span>${ev.grade === "confirmed" ? (ev.reads ? `${ev.votes} of ${plural(ev.reads, "view")} agree` : plural(ev.votes, "view")) : `${ev.clear_reads ?? 0} clear of ${plural(ev.reads || 0, "view")}`}</span></div></div>`;
     feed.prepend(li);
     if (ev.watch) showWatchAlert(ev);
   }
   filterLog(); renderStats();
 }
 const REASON_TEXT = { plate_read: "Plate read", plate_watchlist_hit: "Watchlist plate", plate_unreadable: "Plate unreadable" };
+const GRADE_TEXT = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check" };
+const GRADE_HELP = { confirmed: "Confirmed: read clearly several times, all agreeing.",
+  likely: "Likely: the best choice from all the reads, but not confirmed. Please check the picture.",
+  check: "Needs a manual check: the plate couldn't be read. Check the picture." };
 const ACTION_TEXT = { voice_alert: (a) => a.text ? `Announce on the speaker: "${a.text}"` : "Play an alert tone",
   nx_bookmark: (a) => `Bookmark ${Math.round(a.duration_ms / 1000)} s of video on the camera timeline`,
   escalate: (a) => `Email ${a.recipients.join(", ")}` };
@@ -743,6 +779,8 @@ function showDetails(ev) {
   $("dt-plate").innerHTML = ev.unread ? `<span class="unread-label">Plate unreadable</span>` : `<span class="plate">${esc(ev.plate)}</span>`;
   const acts = env ? env.requested_actions.map((a) => (ACTION_TEXT[a.type] || (() => a.type))(a)) : [];
   $("dt-rows").innerHTML = [
+    ["Clarity", `<span class="grade ${ev.grade}">${GRADE_TEXT[ev.grade]}</span><br><span class="muted">${GRADE_HELP[ev.grade]}</span>`],
+    ["Other possible plates", (ev.alternatives || []).length ? ev.alternatives.map((a) => esc(a.plate)).join(", ") : null],
     ["Type", env ? REASON_TEXT[env.reason_code] || env.reason_code : "–"],
     ["Seen", `${esc(ev.date || "")} ${esc(ev.wall || "")}`],
     ["Camera", esc(env ? env.camera.name : ev.source)],
@@ -755,16 +793,24 @@ function showDetails(ev) {
 }
 function showWatchAlert(ev) {
   const bar = $("watchAlert");
-  bar.innerHTML = `<span class="al-title">⚑ Watchlist plate seen</span><span class="plate">${esc(ev.plate)}</span><span class="al-meta">${esc(ev.wall)} · ${esc(ev.source)}</span>
+  bar.innerHTML = `<span class="al-title">⚑ ${ev.grade === "likely" ? "Possible watchlist plate (not confirmed)" : "Watchlist plate seen"}</span><span class="plate">${esc(ev.plate)}</span><span class="al-meta">${esc(ev.wall)} · ${esc(ev.source)}</span>
     <button class="btn ghost" aria-label="Dismiss alert">Dismiss</button>`;
   bar.querySelector("button").onclick = () => { bar.hidden = true; };
   bar.hidden = false; alertSound();
 }
+let gradeFilter = "all";
 function filterLog() {
   const q = normPlate($("logSearch").value);
-  $("feed").querySelectorAll("li[data-plate]").forEach((li) => { li.hidden = !!q && !li.dataset.plate.includes(q); });
+  $("feed").querySelectorAll("li[data-plate]").forEach((li) => {
+    li.hidden = (!!q && !li.dataset.plate.includes(q)) || (gradeFilter !== "all" && li.dataset.grade !== gradeFilter);
+  });
 }
 $("logSearch").addEventListener("input", filterLog);
+document.querySelectorAll(".gradef button").forEach((b) => b.onclick = () => {
+  gradeFilter = b.dataset.grade;
+  document.querySelectorAll(".gradef button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+  filterLog();
+});
 $("clearBtn").onclick = () => { allEvents.length = 0; $("feed").innerHTML = EMPTY_FEED; stats.events = 0; $("watchAlert").hidden = true; renderStats(); };
 function download(name, text, type) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -778,9 +824,11 @@ $("exportBtn").onclick = () => {
 };
 $("exportCsv").onclick = () => {  // opens directly in Excel / Google Sheets
   const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [["Date", "Time", "Plate", "Result", "Certainty %", "Source", "Watchlist", "Views agreeing"]];
-  for (const e of allEvents) rows.push([eventDate(e), e.wall, e.plate, e.unread ? "Unreadable - check manually" : "Logged",
-    e.unread ? "" : Math.floor(e.ocr_conf * 100), e.source, e.watch ? "Yes" : "", e.unread ? "" : e.reads ? `${e.votes} of ${e.reads}` : e.votes]);
+  const rows = [["Date", "Time", "Plate", "Clarity", "Result", "Certainty %", "Other possible plates", "Source", "Watchlist", "Views"]];
+  for (const e of allEvents) rows.push([eventDate(e), e.wall, e.plate, GRADE_TEXT[e.grade].replace(" · ", " - "), e.unread ? "Unreadable - check manually" : "Logged",
+    e.unread ? "" : Math.floor(e.ocr_conf * 100), (e.alternatives || []).map((a) => a.plate).join(" "), e.source,
+    e.watch ? (e.grade === "likely" ? "Possible" : "Yes") : "",
+    e.grade === "confirmed" ? (e.reads ? `${e.votes} of ${e.reads} agree` : e.votes) : `${e.clear_reads ?? 0} clear of ${e.reads || 0}`]);
   download(`plate_log_${fileStamp()}.csv`, "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n"), "text/csv");
 };
 document.addEventListener("click", (e) => { const m = $("exportMenu"); if (m.open && !m.contains(e.target)) m.open = false; });

@@ -118,31 +118,45 @@ def iou(a, b):
 
 
 class PlateTracker:
-    """Tracker that reports each plate once, with TTL de-duplication across tracks.
+    """Tracker that reports each vehicle once, with TTL de-duplication across tracks, and a clarity grade.
 
     report="best" (default): average the OCR probabilities of the track's clear reads (weighted by
-        read confidence) and report once when the track ends (unseen for `max_age` s) or after
-        `max_reads` clear reads. Needs >= `min_votes` clear reads and averaged confidence >= `ocr_conf`.
-        Unclear reads (below `ocr_conf`, e.g. motion-blurred frames) are skipped by default
-        (`skip_unclear`): averaging them in dragged good tracks below the bar (handheld webcam test).
-        But a track must have >= `min_clear_share` of its reads clear, or a few confident misreads
-        amid mostly-unclear frames would win (eval_tracking: 0.4 keeps 11 correct / 1 wrong).
+        read confidence) and report once when the track ends (unseen for `max_age` s) or, if it is
+        already confirmed, after `max_reads` clear reads. Needs >= `min_votes` clear reads and averaged
+        confidence >= `ocr_conf`. Unclear reads (below `ocr_conf`, e.g. motion-blurred frames) are
+        skipped by default (`skip_unclear`): averaging them in dragged good tracks below the bar
+        (handheld webcam test). But a track must have >= `min_clear_share` of its reads clear, or a few
+        confident misreads amid mostly-unclear frames would win (eval_tracking: 0.4 keeps 11 correct /
+        1 wrong). Clear reads that disagree with the result must be outnumbered 2:1 by agreeing ones.
     report="first": report as soon as `min_votes` confident reads agree on the same text. Lowest
         latency, but an early wrong read wins and later better reads are ignored.
     Matching: IoU >= `iou_thr`, or, for handheld cameras / low frame rates where the box jumps,
     centres within `max_jump` x box width and similar box size.
     A reported plate text is not reported again for `ttl` seconds, even on a new track.
+
+    Grades (event["grade"]): "confirmed" = the rules above. With `report_unread` (the app, the CLI,
+    the scorer) a vehicle that isn't confirmed is still reported when its track ends, graded from
+    ALL its reads instead of being dropped (drive_test.mp4, 2026-11-25: the only two clear reads said
+    NIE5787 and NIE3787; a vote over every good read picked the right NIE5787, the single most
+    confident frame the wrong one):
+      "likely" - a vote over reads >= `cand_conf` (score = summed confidence) has a winner backed by
+                 at least one clear read, or by >= 3 agreeing good reads that are >= 60% of the good
+                 reads. Logged, marked for a check, with the runners-up in event["alternatives"].
+                 Often a near-miss (one character off) on poor footage: the alternatives help.
+      "check"  - nothing usable; event["unread"] = True and "plate" is the best guess (vote winner,
+                 else the average of the 5 most confident reads). Needs a manual check.
     Each result gets r["track"] and r["status"]: "confirming" (collecting views) | "logged" (reported)
-    | "repeat" (same plate already reported within ttl) | "unconfirmed" (track closed without a clear reading).
+    | "repeat" (same plate already reported within ttl) | "unconfirmed" (track closed without a plate).
     """
 
     def __init__(self, ocr_conf=0.95, min_votes=2, iou_thr=0.2, max_age=1.0, ttl=60.0,
                  report="best", max_reads=6, skip_unclear=True, max_jump=1.5, min_clear_share=0.4,
-                 report_unread=False):
-        self.report_unread = report_unread  # also emit {"unread": True} events (see _finalize)
+                 report_unread=False, cand_conf=0.85):
+        self.report_unread = report_unread  # also report vehicles that aren't confirmed, graded (see _grade)
         self.ocr_conf, self.min_votes, self.iou_thr = ocr_conf, min_votes, iou_thr
         self.max_age, self.ttl, self.report, self.max_reads = max_age, ttl, report, max_reads
         self.skip_unclear, self.max_jump, self.min_clear_share = skip_unclear, max_jump, min_clear_share
+        self.cand_conf = cand_conf
         self.tracks, self.next_id, self.last_reported, self.last_unread = [], 1, {}, {}
 
     def _match(self, tr_box, box):
@@ -160,46 +174,90 @@ class PlateTracker:
         reach = self.max_jump * max(aw, bw)
         return 1.0 - d / reach if d < reach else 0.0
 
-    def _emit(self, tr, text, conf, votes, t, events):
+    @staticmethod
+    def _alternatives(tr, plate, limit=2):
+        """Other plates the reads suggested, best first: [{"plate", "score", "reads"}]."""
+        others = sorted(((t, c) for t, c in tr["cands"].items() if t != plate), key=lambda kv: (-kv[1][0], kv[0]))
+        return [{"plate": t, "score": round(c[0], 2), "reads": c[1]} for t, c in others[:limit]]
+
+    def _event(self, tr, t, text, conf, votes, grade, reads):
+        b = tr["best_r"]
+        ev = {"time": round(t, 2), "first_seen": round(tr["first"], 2), "last_seen": round(tr["last"], 2),
+              "plate": text, "ocr_conf": round(float(conf), 3), "track": tr["id"], "votes": votes, "reads": reads,
+              "box": list(b["box"]), "grade": grade, "clear_reads": len(tr["clear_texts"]),
+              "alternatives": self._alternatives(tr, text)}
+        if "crop" in b:  # set by callers that want a thumbnail of the best read
+            ev["crop"] = b["crop"]
+        return ev
+
+    def _emit(self, tr, text, conf, votes, t, events, grade="confirmed"):
         tr["reported"] = True
         if not text or t - self.last_reported.get(text, -1e9) < self.ttl:
             tr["repeat"] = bool(text)
             return
         self.last_reported[text] = t
-        b = tr["best_r"]
-        ev = {"time": round(t, 2), "first_seen": round(tr["first"], 2), "last_seen": round(tr["last"], 2), "plate": text, "ocr_conf": round(conf, 3), "track": tr["id"],
-              "votes": votes, "reads": tr["good"] if self.report == "best" else tr["n"], "box": list(b["box"])}
-        if "crop" in b:  # set by callers that want a thumbnail of the best read
-            ev["crop"] = b["crop"]
         tr["emitted"] = True
-        events.append(ev)
+        events.append(self._event(tr, t, text, conf, votes, grade, tr["good"] if self.report == "best" else tr["n"]))
+
+    def _try_confirm(self, tr, t, events):
+        """Best mode: emit a confirmed plate if the clear reads support one. True if emitted (or a repeat)."""
+        if not (self.report == "best" and tr["good"] >= self.min_votes and tr["wsum"] > 0
+                and tr["good"] >= self.min_clear_share * tr["n"]):
+            return False
+        text, conf = decode(tr["psum"] / tr["wsum"])
+        if conf < self.ocr_conf:
+            return False
+        agree = sum(1 for x in tr["clear_texts"] if x == text)
+        conflict = len(tr["clear_texts"]) - agree
+        if agree < 2 * conflict:
+            return False  # e.g. NIE5787 vs NIE3787 both read clearly: not confirmed, graded instead
+        self._emit(tr, text, conf, agree, t, events)
+        return True
 
     def _finalize(self, tr, t, events):
         if tr["reported"]:
             return
-        if (self.report == "best" and tr["good"] >= self.min_votes and tr["wsum"] > 0
-                and tr["good"] >= self.min_clear_share * tr["n"]):
-            text, conf = decode(tr["psum"] / tr["wsum"])
-            if conf >= self.ocr_conf:
-                agree = sum(1 for x in tr["texts"] if x == text)
-                self._emit(tr, text, conf, agree, t, events)
+        if self._try_confirm(tr, t, events):
+            return
         tr["reported"] = True
-        # A plate seen in >= 2 frames that never got a confident reading: "vehicle seen, plate unreadable",
-        # so an operator can check the thumbnail by hand. Opt-in; normal plate events are unaffected.
-        if self.report_unread and not tr.get("emitted") and not tr["repeat"] and tr["n"] >= 2:
-            b = tr["best_r"]
-            # Skip if this guess was already logged or flagged within ttl: usually the same car entering/leaving
-            # the frame (partial plate), which would otherwise inflate the "needs a manual check" count.
-            guess = b["text"]
-            if guess and (t - self.last_reported.get(guess, -1e9) < self.ttl or t - self.last_unread.get(guess, -1e9) < self.ttl):
+        if self.report_unread and not tr["repeat"] and tr["n"] >= 2:
+            self._grade(tr, t, events)
+
+    def _grade(self, tr, t, events):
+        """A vehicle seen in >= 2 frames that wasn't confirmed: log it as "likely" or "check" (class doc)."""
+        cands = tr["cands"]
+        win = max(cands.items(), key=lambda kv: (kv[1][0], kv[1][2]))[0] if cands else None
+        if win:
+            score, count, best = cands[win]
+            clear_for_win = sum(1 for x in tr["clear_texts"] if x == win)
+            good_total = sum(c[1] for c in cands.values())
+            # without a clear read, only a solid majority of good reads counts (eval_tracking: 2 agreeing
+            # reads gave 'likely' near-misses like KLC4391 for NIC4391)
+            if clear_for_win >= 1 or (count >= 3 and count >= 0.6 * good_total):
+                if t - self.last_reported.get(win, -1e9) < self.ttl:
+                    tr["repeat"] = True  # the same vehicle was already logged
+                    return
+                self.last_reported[win] = t
+                tr["emitted"] = True
+                events.append(self._event(tr, t, win, score / count, count, "likely", tr["n"]))
                 return
-            if guess:
-                self.last_unread[guess] = t
-            ev = {"time": round(t, 2), "first_seen": round(tr["first"], 2), "last_seen": round(tr["last"], 2), "plate": b["text"], "ocr_conf": round(float(b["ocr_conf"]), 3),
-                  "track": tr["id"], "votes": 0, "reads": tr["n"], "box": list(b["box"]), "unread": True}
-            if "crop" in b:
-                ev["crop"] = b["crop"]
-            events.append(ev)
+        # Needs a manual check: best guess from the combined reads, not the single most confident frame.
+        if win:
+            guess, conf = win, cands[win][0] / cands[win][1]
+        elif tr["top"] and tr["top"][0][1] is not None:
+            top = tr["top"]
+            guess, conf = decode(sum(c * p for c, p in top) / sum(c for c, _ in top))
+        else:
+            guess, conf = tr["best_r"]["text"], tr["best_r"]["ocr_conf"]
+        # Skip if this guess was already logged or flagged within ttl: usually the same car entering/leaving
+        # the frame (partial plate), which would otherwise inflate the "needs a manual check" count.
+        if guess and (t - self.last_reported.get(guess, -1e9) < self.ttl or t - self.last_unread.get(guess, -1e9) < self.ttl):
+            return
+        if guess:
+            self.last_unread[guess] = t
+        ev = self._event(tr, t, guess, conf, cands.get(guess, [0, 0])[1] if guess else 0, "check", tr["n"])
+        ev["unread"] = True
+        events.append(ev)
 
     def update(self, results, t):
         """Assign results to tracks (sets r['track'], r['status']); return list of new plate events."""
@@ -210,7 +268,8 @@ class PlateTracker:
             tr = max(free, key=lambda x: self._match(x["box"], r["box"]), default=None)
             if tr is None or self._match(tr["box"], r["box"]) <= 0:
                 tr = {"id": self.next_id, "votes": {}, "reported": False, "repeat": False, "first": t, "n": 0,
-                      "good": 0, "psum": 0.0, "wsum": 0.0, "texts": [], "best_r": r}
+                      "good": 0, "psum": 0.0, "wsum": 0.0, "texts": [], "best_r": r,
+                      "cands": {}, "clear_texts": [], "top": []}
                 self.next_id += 1
                 self.tracks.append(tr)
             else:
@@ -221,27 +280,38 @@ class PlateTracker:
             if tr["reported"]:
                 continue
             tr["n"] += 1
-            clear = r["ocr_conf"] >= self.ocr_conf
-            if r["ocr_conf"] > tr["best_r"]["ocr_conf"] or tr["best_r"] is r:
+            conf = float(r["ocr_conf"])
+            clear = conf >= self.ocr_conf
+            if conf > tr["best_r"]["ocr_conf"] or tr["best_r"] is r:
                 tr["best_r"] = r
+            # every read is kept for grading: candidate votes, clear texts, the 5 most confident reads
+            if r["text"] and conf >= self.cand_conf:
+                c = tr["cands"].setdefault(r["text"], [0.0, 0, 0.0])
+                c[0] += conf
+                c[1] += 1
+                c[2] = max(c[2], conf)
+            if clear and r["text"]:
+                tr["clear_texts"].append(r["text"])
+            if r.get("probs") is not None:
+                tr["top"] = sorted(tr["top"] + [(conf, r["probs"])], key=lambda x: -x[0])[:5]
             if self.report == "best":
                 if r.get("probs") is not None and (clear or not self.skip_unclear):
                     tr["good"] += 1
                     tr["texts"].append(r["text"])
-                    tr["psum"] = tr["psum"] + r["ocr_conf"] * r["probs"]
-                    tr["wsum"] += r["ocr_conf"]
+                    tr["psum"] = tr["psum"] + conf * r["probs"]
+                    tr["wsum"] += conf
                 if tr["good"] >= self.max_reads:
-                    self._finalize(tr, t, events)
+                    self._try_confirm(tr, t, events)  # early only when confirmed; otherwise keep collecting
                 continue
             # report == "first"
             if not clear:
                 continue
             v = tr["votes"].setdefault(r["text"], [0, 0.0])
             v[0] += 1
-            v[1] = max(v[1], r["ocr_conf"])
-            text, (count, conf) = max(tr["votes"].items(), key=lambda kv: kv[1][0])
+            v[1] = max(v[1], conf)
+            text, (count, vconf) = max(tr["votes"].items(), key=lambda kv: kv[1][0])
             if count >= self.min_votes:
-                self._emit(tr, text, conf, count, t, events)
+                self._emit(tr, text, vconf, count, t, events)
         for r, tr in placed:
             r["status"] = ("logged" if tr.get("emitted") else "repeat" if tr["repeat"]
                            else "unconfirmed" if tr["reported"] else "confirming")

@@ -174,36 +174,51 @@ def spoken_plate(plate):
     return " ".join(normalize_plate(plate))
 
 
+GRADES = ("confirmed", "likely", "check")
+GRADE_TEXT = {"confirmed": "Confirmed", "likely": "Likely - please check", "check": "Needs a manual check"}
+
+
+def grade_of(ev):
+    """The tracker's clarity grade (PlateTracker doc); events from before grading: unread = check."""
+    g = ev.get("grade")
+    return g if g in GRADES else "check" if ev.get("unread") else "confirmed"
+
+
 def reason_for(ev, watchlist):
     if ev.get("unread"):
         return UNREADABLE
     return WATCHLIST if normalize_plate(ev.get("plate")) in set(watchlist or ()) else READ
 
 
-def summary_for(reason, plate, camera_name):
+def summary_for(reason, plate, camera_name, grade="confirmed"):
     where = _clean_text(camera_name)
     if reason == WATCHLIST:
-        return f"Watchlist plate {plate} at {where}"
+        return (f"Possible watchlist plate {plate} at {where} (not confirmed)" if grade == "likely"
+                else f"Watchlist plate {plate} at {where}")
     if reason == UNREADABLE:
         return f"Vehicle at {where}, plate unreadable" + (f" (best guess {plate})" if plate else "")
-    return f"Plate {plate} read at {where}"
+    return f"Plate {plate} (likely, not confirmed) read at {where}" if grade == "likely" else f"Plate {plate} read at {where}"
 
 
-def actions_for(reason, config, *, camera_id, camera_name, plate, summary, timestamp, start_ms, duration_ms):
+def actions_for(reason, config, *, camera_id, camera_name, plate, summary, timestamp, start_ms, duration_ms,
+                grade="confirmed"):
     """requested_actions for one plate event, from config["actions"] (cleaned).
-    `camera_name` is what people hear and read (the camera's label if set)."""
+    `camera_name` is what people hear and read (the camera's label if set). A "likely" (unconfirmed)
+    plate is announced as "possible" and its bookmark caption carries a question mark."""
     mine = config["actions"][reason]
     camera = _clean_text(camera_name)
     group_key = _clean_text(camera_id or camera_name, GROUP_TEXT_MAX)
     out = []
     if mine["sound"] != "off" and not config["muted"]:
-        words = VOICE_WORDS[reason] + (f". {spoken_plate(plate)}" if plate and reason != UNREADABLE else "")
+        words = ("Possible " + VOICE_WORDS[reason].lower() if grade == "likely" and reason == WATCHLIST else VOICE_WORDS[reason]) \
+            + (f". {spoken_plate(plate)}" if plate and reason != UNREADABLE else "")
         out.append({"type": "voice_alert", "text": f"{words}, {camera}." if mine["sound"] == "voice" else "",
                     "tone": TONES[reason], "max_age_sec": VOICE_MAX_AGE_SEC})
     if mine["bookmark"] and camera_id:
         # NX bookmarks belong to one camera: none when this camera isn't linked to NX.
         out.append({"type": "nx_bookmark", "camera_id": camera_id,
-                    "caption": _clean_text(f"Plate {plate}" if plate and reason != UNREADABLE else CAPTIONS[reason], 60),
+                    "caption": _clean_text(f"Plate {plate}{'?' if grade == 'likely' else ''}" if plate and reason != UNREADABLE
+                                           else CAPTIONS[reason], 60),
                     "description": _clean_text(f"{summary}, {timestamp}", 500),
                     "start_ms": int(start_ms), "duration_ms": int(duration_ms), "tags": ["lpr", reason]})
     esc = mine["escalate"]
@@ -227,16 +242,21 @@ def build_plate_event(ev, config, *, first_seen_ms, last_seen_ms, linked, source
     webcam and video-file sources are never linked (no bookmark on a camera that didn't see it).
     `camera_name`: overrides the configured name (e.g. "Drive-by demo")."""
     reason = reason_for(ev, config["watchlist"])
+    grade = grade_of(ev)
     plate = normalize_plate(ev.get("plate")) or None
     camera_id = config["camera_id"] if linked else None
     name = _clean_text(camera_name or config["camera_name"])
     spoken_name = config["camera_label"] if linked and config["camera_label"] else name
     detected = local_text(first_seen_ms)
-    summary = summary_for(reason, plate, spoken_name)
+    summary = summary_for(reason, plate, spoken_name, grade)
     start_ms, duration_ms = bookmark_window(first_seen_ms, last_seen_ms)
     context = {"description": summary, "detected_time": detected, "track_id": ev.get("track"),
                "votes": ev.get("votes"), "reads": ev.get("reads"),
-               "first_seen": iso_utc(first_seen_ms), "last_seen": iso_utc(last_seen_ms)}
+               "first_seen": iso_utc(first_seen_ms), "last_seen": iso_utc(last_seen_ms),
+               # clarity grade (lpr_demo.PlateTracker): confirmed | likely (please check) | check (manual)
+               "grade": grade, "clear_reads": ev.get("clear_reads"),
+               "alternatives": [{"plate": normalize_plate(a.get("plate")), "score": a.get("score")}
+                                for a in (ev.get("alternatives") or []) if normalize_plate(a.get("plate"))][:3]}
     if ev.get("frame") is not None:
         context["frame"] = ev["frame"]  # video frame number (lpr_demo.py)
     if source:
@@ -255,12 +275,13 @@ def build_plate_event(ev, config, *, first_seen_ms, last_seen_ms, linked, source
         "timestamp": iso_utc(first_seen_ms),
         "camera": {"id": camera_id, "name": name},
         "reason_code": reason,
-        "severity": SEVERITY[reason],
+        "severity": "medium" if reason == WATCHLIST and grade == "likely" else SEVERITY[reason],
         "decision": DECISION[reason],
         "subject": {"plate": None if reason == UNREADABLE else plate, "confidence": round(float(ev.get("ocr_conf") or 0), 3)},
         "context": context,
         "media": {"thumbnail_url": thumbnail_url, "clip_url": None, "position_ms": start_ms, "duration_ms": duration_ms},
         "source_ref": {"track_id": ev.get("track")},
         "requested_actions": actions_for(reason, config, camera_id=camera_id, camera_name=spoken_name, plate=plate,
-                                         summary=summary, timestamp=detected, start_ms=start_ms, duration_ms=duration_ms),
+                                         summary=summary, timestamp=detected, start_ms=start_ms, duration_ms=duration_ms,
+                                         grade=grade),
     }

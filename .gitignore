@@ -10,3 +10,5 @@ captures/
 events/
 lpr_config.json
 .devdb/
+# user test footage (never commit)
+test/

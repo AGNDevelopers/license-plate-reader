@@ -99,8 +99,8 @@ class Matching(unittest.TestCase):
                 got = list(csv.reader(f))
             self.assertEqual(got[0][:4], ["Label time", "Expected plate", "Reader logged", "Result"])
             self.assertEqual([r[3] for r in got[1:]], ["correct", "wrong", "extra (no label)"])
-            self.assertEqual(got[2][7], "1")
-            self.assertTrue((Path(d) / got[2][9]).is_file(), "picture of the wrong read saved")
+            self.assertEqual(got[2][9], "1")  # characters wrong
+            self.assertTrue((Path(d) / got[2][11]).is_file(), "picture of the wrong read saved")
             rep = json.loads((Path(d) / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(rep["by_note"]["night"]["wrong"], 1)
 

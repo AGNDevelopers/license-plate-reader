@@ -105,9 +105,9 @@ class Search(unittest.TestCase):
     def test_exports(self):
         rows = H.search(self.ev)["events"]
         text = H.to_csv(rows)
-        self.assertTrue(text.startswith("﻿Date,Time,Plate,Result,Certainty %,Camera,Source,Picture,Event ID\r\n"))
-        self.assertIn("2026-11-23,12:30:00,ABC1999,Unreadable - check manually,,Gate,Network camera,", text)
-        self.assertIn("2026-11-24,09:15:00,XYZ789,Logged,97,Drive-by demo,Webcam,", text)
+        self.assertTrue(text.startswith("﻿Date,Time,Plate,Clarity,Result,Certainty %,Other possible plates,Camera,Source,Picture,Event ID\r\n"))
+        self.assertIn("2026-11-23,12:30:00,ABC1999,Needs a manual check,Unreadable - check manually,,,Gate,Network camera,", text)
+        self.assertIn("2026-11-24,09:15:00,XYZ789,Confirmed,Logged,97,,Drive-by demo,Webcam,", text)
         data = json.loads(H.to_json(rows))
         self.assertEqual([e["event_id"] for e in data], [r["event_id"] for r in rows])
         self.assertEqual(data[0]["schema_version"], "1.1.0")
@@ -160,7 +160,8 @@ class Summary(unittest.TestCase):
         self.assertTrue(text.startswith("﻿Daily summary,2026-11-23\r\nVehicles seen,6\r\n"))
         self.assertIn("Busiest hours,08:00–09:00 (3); 00:00–01:00 (1); 12:00–13:00 (1)\r\n", text)
         self.assertIn("08:00,3\r\n", text)
-        self.assertIn("Watchlist plates,Time,Camera\r\nWAT123,00:00:10,Gate\r\n", text)
+        self.assertIn("Watchlist plates,Time,Camera,Clarity\r\nWAT123,00:00:10,Gate,Confirmed\r\n", text)
+        self.assertIn("To check (likely + unreadable),1\r\n", text)
 
 
 class Api(unittest.TestCase):

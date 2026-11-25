@@ -44,6 +44,14 @@
 .item .when { text-align: right; font-size: 13px; white-space: nowrap; }
 .item .when small { display: block; color: var(--muted); font-size: 12px; }
 .unread-label { font-weight: 600; color: var(--warn); font-size: 14px; }
+/* clarity grades (lpr_demo.PlateTracker) */
+.grade { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 4px; white-space: nowrap; vertical-align: 2px; margin-left: 6px; }
+.grade.confirmed { background: var(--good-soft); color: var(--good); }
+.grade.likely { background: var(--warn-soft); color: var(--warn); }
+.grade.check { background: transparent; color: var(--warn); border: 1px solid rgba(233, 169, 71, .55); margin-left: 0; }
+.item.g-confirmed { border-left-color: var(--good); }
+.item.g-likely { border-left-color: var(--warn); }
+.alts { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
 .flag { color: #ff8a80; font-weight: 600; }
 @media (max-width: 560px) { .item { grid-template-columns: 72px minmax(0, 1fr); } .item .pic { width: 72px; height: 40px; } .item .when { grid-column: 2; text-align: left; } }
 .empty { color: var(--muted); text-align: center; padding: 34px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
@@ -131,7 +139,15 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
               <option value="">All</option>
               <option value="plate_read">Logged plates</option>
               <option value="plate_watchlist_hit">Watchlist plates</option>
-              <option value="plate_unreadable">Need a manual check</option>
+              <option value="plate_unreadable">Unreadable plates</option>
+            </select></label>
+          <label class="f">Clarity
+            <select name="grade">
+              <option value="">All</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="likely,check">Need checking (likely + unreadable)</option>
+              <option value="likely">Likely · please check</option>
+              <option value="check">Needs a manual check</option>
             </select></label>
           <label class="f">Source
             <select name="source">
@@ -193,7 +209,7 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
         <div class="stile lead"><b id="s-veh">–</b><span>Vehicles seen</span></div>
         <div class="stile"><b id="s-uniq">–</b><span id="s-uniq-sub">Different plates</span></div>
         <div class="stile" id="s-watch-tile"><b id="s-watch">–</b><span>Watchlist plates</span></div>
-        <div class="stile" id="s-unread-tile"><b id="s-unread">–</b><span>Need a manual check</span></div>
+        <div class="stile" id="s-unread-tile"><b id="s-unread">–</b><span id="s-unread-sub">Need checking</span></div>
         <div class="stile"><b id="s-span">–</b><span>First – last vehicle</span></div>
       </div>
       <section class="card chart" aria-labelledby="hTitle">
@@ -262,15 +278,17 @@ function setRange(kind) {
   f.to.value = kind === "all" ? "" : localInput(end);
   document.querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("on", b.dataset.range === kind));
 }
+const GRADE_LABEL = { confirmed: "Confirmed", likely: "Likely · please check", check: "Needs a manual check" };
 function itemHtml(r, i) {
   const watch = r.reason === "plate_watchlist_hit";
+  const alts = r.alternatives.length ? `<span class="alts">or ${r.alternatives.map(esc).join(", ")}</span>` : "";
   const head = r.unread
-    ? `<span class="unread-label">Plate unreadable</span> <span style="color:var(--muted);font-size:13px">best guess ${esc(r.plate || "none")}</span>`
-    : `<span class="plate">${esc(r.plate)}</span>`;
+    ? `<span class="grade check">Needs a manual check</span> <span style="color:var(--muted);font-size:13px">best guess ${esc(r.plate || "none")}</span>${alts}`
+    : `<span class="plate">${esc(r.plate)}</span><span class="grade ${r.grade}">${GRADE_LABEL[r.grade]}</span>${r.grade === "likely" ? alts : ""}`;
   const pic = r.thumb ? `<img src="${esc(r.thumb)}" alt="" loading="lazy">` : "picture<br>not kept";
-  return `<button class="item${r.unread ? " unread" : watch ? " watch" : ""}" data-i="${i}">
+  return `<button class="item g-${r.grade}${r.unread ? " unread" : ""}${watch ? " watch" : ""}" data-i="${i}">
     <span class="pic">${pic}</span>
-    <span>${head}<span class="meta">${watch ? '<span class="flag">⚑ Watchlist</span>' : ""}${r.unread ? "" : `<span>${Math.floor((r.confidence || 0) * 100)}% sure</span>`}<span>${esc(r.camera)}</span></span></span>
+    <span>${head}<span class="meta">${watch ? `<span class="flag">⚑ ${r.grade === "likely" ? "Possible watchlist" : "Watchlist"}</span>` : ""}${r.unread ? "" : `<span>${Math.floor((r.confidence || 0) * 100)}% sure</span>`}<span>${esc(r.camera)}</span></span></span>
     <span class="when">${esc(r.time)}<small>${esc(r.date)}</small></span></button>`;
 }
 let rows = [];
@@ -312,6 +330,8 @@ function details(r) {
   $("dtPic").innerHTML = r.thumb ? `<img src="${esc(r.thumb)}" alt="Plate picture">` : `<span style="color:var(--muted);font-size:13px">The picture is no longer kept.</span>`;
   $("dtRows").innerHTML = [
     ["Plate", r.unread ? `Unreadable (best guess ${esc(r.plate || "none")})` : `<span class="plate">${esc(r.plate)}</span>`],
+    ["Clarity", `<span class="grade ${r.grade}" style="margin-left:0">${GRADE_LABEL[r.grade]}</span>`],
+    ["Other possible plates", r.alternatives.length ? r.alternatives.map(esc).join(", ") : "–"],
     ["Type", esc(r.result)],
     ["Seen", `${esc(r.date)} ${esc(r.time)}`],
     ["Camera", esc(r.camera)],
@@ -342,7 +362,8 @@ async function loadSummary() {
   $("s-uniq").textContent = s.different_plates;
   $("s-uniq-sub").textContent = s.returning ? `Different plates · ${s.returning} seen more than once` : "Different plates";
   $("s-watch").textContent = s.watchlist_hits; $("s-watch-tile").classList.toggle("alarm", s.watchlist_hits > 0);
-  $("s-unread").textContent = s.unreadable; $("s-unread-tile").classList.toggle("warn", s.unreadable > 0);
+  $("s-unread").textContent = s.to_check; $("s-unread-tile").classList.toggle("warn", s.to_check > 0);
+  $("s-unread-sub").textContent = s.to_check ? `Need checking · ${s.likely} likely, ${s.unreadable} unreadable` : "Need checking";
   $("s-span").textContent = s.first_seen ? `${s.first_seen.slice(0, 5)} – ${s.last_seen.slice(0, 5)}` : "–";
   $("s-busy").textContent = s.busiest_hours.length ? `Busiest: ${s.busiest_hours.map((b) => `${b.label} (${b.vehicles})`).join(", ")}` : "No vehicles this day";
   // one series, so no legend: the title names it. Value shown only on the busiest bar; every bar has a tooltip.

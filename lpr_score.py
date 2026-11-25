@@ -165,8 +165,12 @@ def summarize(rows, extras):
     n = len(scored)
     logged = count["correct"] + count["wrong"] + len(extras)
     pct = lambda x, d: round(100 * x / d, 1) if d else None  # noqa: E731
+    by_grade = lambda res, g: sum(1 for r in scored if r["result"] == res and (r["event"] or {}).get("grade", "confirmed") == g)  # noqa: E731
     return {
         "labelled": len(rows), "scored": n, **count, "extra": len(extras),
+        # clarity grades (PlateTracker): how often a confirmed / likely plate was right
+        "confirmed_correct": by_grade("correct", "confirmed"), "confirmed_wrong": by_grade("wrong", "confirmed"),
+        "likely_correct": by_grade("correct", "likely"), "likely_wrong": by_grade("wrong", "likely"),
         "correct_pct": pct(count["correct"], n),          # of labelled cars, logged with the right plate
         "wrong_pct": pct(count["wrong"], n),
         "unreadable_pct": pct(count["unreadable"], n),
@@ -181,8 +185,8 @@ def write_report(out, video, labels_path, rows, extras, summary, info, settings,
     pics = out / "pictures"
     with open(out / "results.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, lineterminator="\r\n")
-        w.writerow(["Label time", "Expected plate", "Reader logged", "Result", "Certainty %", "Seen from", "Seen to",
-                    "Characters wrong", "Note", "Picture"])
+        w.writerow(["Label time", "Expected plate", "Reader logged", "Result", "Clarity", "Other possible plates", "Certainty %",
+                    "Seen from", "Seen to", "Characters wrong", "Note", "Picture"])
         for k, r in enumerate(rows):
             lab, ev = r["label"], r["event"]
             got = "" if ev is None else ("(unreadable) " + ev["plate"] if ev.get("unread") else ev["plate"])
@@ -190,6 +194,8 @@ def write_report(out, video, labels_path, rows, extras, summary, info, settings,
             if crops and ev is not None and r["result"] in ("wrong", "unreadable") and ev.get("crop"):
                 pic = _save_crop(pics, f"{k:03d}_{r['result']}_{lab['plate']}.jpg", ev["crop"])
             w.writerow([fmt_time(lab["time"]), lab["plate"], got, r["result"],
+                        "" if ev is None else ev.get("grade", ""),
+                        "" if ev is None else " ".join(a["plate"] for a in ev.get("alternatives", [])),
                         "" if ev is None or ev.get("unread") else int(ev["ocr_conf"] * 100),
                         "" if ev is None else fmt_time(ev.get("first_seen", ev["time"])),
                         "" if ev is None else fmt_time(ev.get("last_seen", ev["time"])),
@@ -197,7 +203,8 @@ def write_report(out, video, labels_path, rows, extras, summary, info, settings,
                         lab["note"], pic])
         for k, ev in enumerate(extras):
             pic = _save_crop(pics, f"extra_{k:03d}_{ev['plate']}.jpg", ev.get("crop")) if crops else ""
-            w.writerow(["", "", ev["plate"], "extra (no label)", int(ev["ocr_conf"] * 100),
+            w.writerow(["", "", ev["plate"], "extra (no label)", ev.get("grade", ""),
+                        " ".join(a["plate"] for a in ev.get("alternatives", [])), int(ev["ocr_conf"] * 100),
                         fmt_time(ev.get("first_seen", ev["time"])), fmt_time(ev.get("last_seen", ev["time"])), "", "", pic])
     by_note = {}
     for r in rows:
@@ -217,6 +224,8 @@ def write_report(out, video, labels_path, rows, extras, summary, info, settings,
              f"  Wrong plate logged:       {s['wrong']:>4}  ({s['wrong_pct']}%)",
              f"  Unreadable (manual check):{s['unreadable']:>4}  ({s['unreadable_pct']}%)",
              f"  Missed (nothing logged):  {s['missed']:>4}  ({s['missed_pct']}%)",
+             f"  of the plates logged: confirmed {s['confirmed_correct']} right / {s['confirmed_wrong']} wrong, "
+             f"likely {s['likely_correct']} right / {s['likely_wrong']} wrong",
              f"Extra plates logged with no label nearby: {s['extra']}",
              f"Of all plates the reader logged, right: {s['logged_right_pct']}%"]
     if len(by_note) > 1 or "-" not in by_note:

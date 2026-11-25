@@ -10,12 +10,13 @@ import json
 import re
 from pathlib import Path
 
-from lpr_events import normalize_plate
+from lpr_events import GRADE_TEXT, grade_of, normalize_plate
 
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 KINDS = {"plate_read": "Logged", "plate_watchlist_hit": "Watchlist", "plate_unreadable": "Unreadable - check manually"}
 SOURCES = {"camera": "Network camera", "webcam": "Webcam", "video": "Video file", "sim": "Drive-by demo", "test": "Test"}
-CSV_COLUMNS = ["Date", "Time", "Plate", "Result", "Certainty %", "Camera", "Source", "Picture", "Event ID"]
+CSV_COLUMNS = ["Date", "Time", "Plate", "Clarity", "Result", "Certainty %", "Other possible plates", "Camera", "Source",
+               "Picture", "Event ID"]
 
 
 def days(events_dir):
@@ -51,9 +52,12 @@ def row(env, capture_exists=None):
     thumb = (env.get("media") or {}).get("thumbnail_url")
     if thumb and capture_exists is not None and not capture_exists(thumb):
         thumb = None  # picture pruned (captures_keep_days) or missing
+    grade = ctx.get("grade") or grade_of({"unread": reason == "plate_unreadable"})
     return {
         "event_id": env.get("event_id"),
         "date": detected[:10], "time": detected[11:19], "detected_time": detected,
+        "grade": grade, "grade_text": GRADE_TEXT.get(grade, grade),
+        "alternatives": [a.get("plate") for a in ctx.get("alternatives") or [] if a.get("plate")],
         "plate": subj.get("plate") or ctx.get("best_guess") or "",
         "unread": reason == "plate_unreadable",
         "reason": reason, "result": KINDS.get(reason, reason or ""),
@@ -80,7 +84,7 @@ def _bound(text, end=False):
     return f"{day} {hh}:{mm}:{ss or ('59' if end else '00')}"
 
 
-def search(events_dir, *, plate=None, start=None, end=None, kinds=None, sources=None, limit=100, offset=0,
+def search(events_dir, *, plate=None, start=None, end=None, kinds=None, sources=None, grades=None, limit=100, offset=0,
            capture_exists=None):
     """Newest first. `plate`: part of a plate (spaces/dashes ignored; also matches an unreadable
     event's best guess). `start`/`end`: local date or date-time, inclusive. `kinds`/`sources`: sets
@@ -96,9 +100,9 @@ def search(events_dir, *, plate=None, start=None, end=None, kinds=None, sources=
             r = row(env, capture_exists)
             if lo and r["detected_time"] < lo or hi and r["detected_time"] > hi:
                 continue
-            if kinds and r["reason"] not in kinds or sources and r["source"] not in sources:
+            if kinds and r["reason"] not in kinds or sources and r["source"] not in sources or grades and r["grade"] not in grades:
                 continue
-            if q and q not in normalize_plate(r["plate"]):
+            if q and not any(q in normalize_plate(x) for x in [r["plate"]] + r["alternatives"]):
                 continue
             day_rows.append(r)
         day_rows.sort(key=lambda r: r["detected_time"], reverse=True)
@@ -136,12 +140,15 @@ def daily_summary(events_dir, day, sources=None, capture_exists=None):
         "returning": sum(1 for c in counts.values() if c > 1),
         "watchlist_hits": len(hits),
         "unreadable": len(rows) - len(logged),
+        "confirmed": sum(1 for r in rows if r["grade"] == "confirmed"),
+        "likely": sum(1 for r in rows if r["grade"] == "likely"),
+        "to_check": sum(1 for r in rows if r["grade"] != "confirmed"),
         "first_seen": rows[0]["time"] if rows else None,
         "last_seen": rows[-1]["time"] if rows else None,
         "hours": hours,
         "busiest_hours": [{"hour": h, "label": f"{h:02d}:00–{(h + 1) % 24:02d}:00", "vehicles": hours[h]} for h in busiest],
         "watchlist": [{"time": r["time"], "plate": r["plate"], "camera": r["camera"], "thumb": r["thumb"],
-                       "event_id": r["event_id"]} for r in hits],
+                       "event_id": r["event_id"], "grade": r["grade"]} for r in hits],
         "top_plates": [{"plate": p, "times": c} for p, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
                        if c > 1][:10],
         "days": days(events_dir),
@@ -153,7 +160,9 @@ def summary_csv(s):
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(["Daily summary", s["day"]])
-    for label, key in (("Vehicles seen", "vehicles"), ("Plates logged", "logged"), ("Different plates", "different_plates"),
+    for label, key in (("Vehicles seen", "vehicles"), ("Plates logged", "logged"), ("Confirmed", "confirmed"),
+                       ("Likely (please check)", "likely"), ("To check (likely + unreadable)", "to_check"),
+                       ("Different plates", "different_plates"),
                        ("Plates seen more than once", "returning"), ("Watchlist plates", "watchlist_hits"),
                        ("Need a manual check (unreadable)", "unreadable"), ("First vehicle", "first_seen"),
                        ("Last vehicle", "last_seen")):
@@ -164,9 +173,9 @@ def summary_csv(s):
     for h, n in enumerate(s["hours"]):
         w.writerow([f"{h:02d}:00", n])
     w.writerow([])
-    w.writerow(["Watchlist plates", "Time", "Camera"])
+    w.writerow(["Watchlist plates", "Time", "Camera", "Clarity"])
     for x in s["watchlist"]:
-        w.writerow([_cell(x["plate"]), x["time"], _cell(x["camera"])])
+        w.writerow([_cell(x["plate"]), x["time"], _cell(x["camera"]), GRADE_TEXT.get(x.get("grade"), "")])
     w.writerow([])
     w.writerow(["Plates seen more than once", "Times"])
     for x in s["top_plates"]:
@@ -192,8 +201,8 @@ def to_csv(rows, columns=CSV_COLUMNS, values=None):
 
 def _history_values(r):
     conf = r["confidence"]
-    return [r["date"], r["time"], r["plate"], r["result"],
-            "" if r["unread"] or conf is None else int(float(conf) * 100),
+    return [r["date"], r["time"], r["plate"], r["grade_text"], r["result"],
+            "" if r["unread"] or conf is None else int(float(conf) * 100), " ".join(r["alternatives"]),
             r["camera"], r["source_name"], r["thumb"] or "", r["event_id"]]
 
 
