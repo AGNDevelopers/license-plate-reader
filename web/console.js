@@ -1,4 +1,4 @@
-/* Console shell for /app and /history (web/console.css): the "Needs checking" badge + bell, "Last updated",
+/* Console shell for /app and /history (web/console.css): the "Review" badge + bell, "Last updated",
    the reader status line (History only; the Reader runs its own health check) and bottom-right toasts. Load after the page's own script. No page logic lives here. */
 (function () {
   "use strict";
@@ -51,7 +51,7 @@
       if (a.dataset.nav === key) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
     const label = $("pageLabel");
-    if (label) label.textContent = { reader: "Live reader", todo: "Needs checking", history: "History", summary: "Daily summary" }[key];
+    if (label) label.textContent = { reader: "Live reader", todo: "Review", history: "History", summary: "Daily summary" }[key];
   }
   window.addEventListener("hashchange", markNav);
   document.querySelectorAll(".tabs a").forEach((a) => a.addEventListener("click", () => setTimeout(markNav)));  // History's own tabs use replaceState

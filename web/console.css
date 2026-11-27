@@ -84,7 +84,7 @@ h1, h2, h3, b, strong { color: var(--t-white); }
 .cx-icon[aria-pressed="false"] { color: var(--t-muted); }
 .cx-dot { position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); border: 2px solid var(--chrome); }
 .cx-body { flex: 1; padding: 16px 20px 24px; min-width: 0; }
-.cx-body > .inner { max-width: 1400px; margin: 0; }
+.cx-body > .inner { max-width: none; margin: 0; }  /* use the whole width beside the sidebar */
 .cx-body .foot { background: none; border-top: 1px solid var(--line); margin-top: 8px; }
 .cx-body .foot .inner { padding: 16px 0 0; color: var(--t-muted); font-size: 12px; max-width: none; }
 .cx-body .foot span { color: var(--t-2); font-weight: 500; }
@@ -176,7 +176,7 @@ body .rv-dlg .rv-done b { font: 600 17px var(--f-body); text-transform: none; }
 .mode[aria-selected="true"] small { color: var(--accent-text-soft); opacity: .8; }
 @media (max-width: 520px) { .mode { flex-basis: 100%; } .mode small { display: inline; } }
 
-.layout { grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+.layout { grid-template-columns: minmax(0, 1fr) clamp(340px, 26vw, 480px); gap: 16px; }
 @media (max-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 body[data-page="reader"] .view { padding: 20px; }
 @media (max-width: 520px) { body[data-page="reader"] .view, .panel { padding: 14px; } }
@@ -263,6 +263,22 @@ details.perf summary, details.adv summary { color: var(--t-2); }
 .field output { color: var(--accent-text); }
 .field input[type="range"], .check input { accent-color: var(--accent-hi); }
 .dlg .note { border-top-color: var(--line); color: var(--t-muted); }
+
+/* Settings: a card on the Reader under Activity (was a pop-up) */
+.settingspanel { display: grid; gap: 18px; scroll-margin-top: 16px; }
+.settingspanel .panel-head .btn { padding: 6px 12px; font-size: 13px; }
+.set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px 28px; align-items: start; }
+.set-grid > * { min-width: 0; }
+.settingspanel .adv { border-top: 1px solid var(--line); padding-top: 14px; }
+.settingspanel .adv-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 28px; align-items: start; }
+.settingspanel .adv-body > p { grid-column: 1 / -1; }
+.settingspanel .panel-head { flex-wrap: wrap; row-gap: 6px; }
+/* one column: viewer, Activity, plate log, then Settings (the log stays near the top) */
+@media (max-width: 1100px) { .maincol { display: contents; } .settingspanel { order: 1; } }
+@media (max-width: 767px) { .settingspanel { scroll-margin-top: 76px; } .settingspanel .panel-head .btn { margin-left: auto; } }
+.settingspanel.flash { animation: setflash 1.2s ease; }
+@keyframes setflash { 0%, 40% { border-color: var(--accent-border); box-shadow: var(--accent-glow), 0 0 0 3px rgba(59, 130, 246, .25); } }
+@media (prefers-reduced-motion: reduce) { .settingspanel.flash { animation: none; } }
 
 /* ================= History (/history) ================= */
 .page { padding-block: 0; gap: 16px; }

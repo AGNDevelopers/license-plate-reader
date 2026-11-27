@@ -123,7 +123,7 @@ details.rec summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
   <p class="cx-label">Operations</p>
   <nav class="cx-nav" aria-label="Site">
     <a href="/app" data-nav="reader"><i class="bi bi-camera-video" aria-hidden="true"></i><span>Live reader</span></a>
-    <a href="#todo" data-nav="todo"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Needs checking</span><em class="cx-badge" data-todo hidden></em></a>
+    <a href="#todo" data-nav="todo" title="Plates the camera wasn't sure about, waiting for you to confirm or correct"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Review</span><em class="cx-badge" data-todo hidden title="Plates waiting for a person to check"></em></a>
     <a href="#search" data-nav="history" aria-current="page"><i class="bi bi-clock-history" aria-hidden="true"></i><span>History</span></a>
     <a href="#summary" data-nav="summary"><i class="bi bi-bar-chart" aria-hidden="true"></i><span>Daily summary</span></a>
     <a href="/app#settings" data-nav="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></a>
@@ -477,7 +477,7 @@ function showView(name) {
   if (name === "summary") loadSummary();
 }
 document.querySelectorAll(".tabs a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", "#" + a.dataset.view); showView(a.dataset.view); }));
-/* #todo (sidebar "Needs checking"): the search with Clarity = not checked yet, all dates */
+/* #todo (sidebar "Review"): the search with Clarity = not checked yet, all dates */
 function showTodoList() { showView("search"); setRange("all"); $("filters").grade.value = "todo"; run(); }
 window.addEventListener("hashchange", () => {
   if (location.hash === "#todo") return showTodoList();

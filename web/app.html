@@ -111,7 +111,7 @@
 @keyframes pop { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #feed li { animation: none; } .meter span { transition: none; } }
 
-/* settings dialog */
+/* dialogs (plate details) and the settings card */
 dialog { border: 1px solid var(--line); padding: 0; border-radius: var(--r); background: var(--panel); color: var(--text);
   width: min(460px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(0,0,0,.55); }
 dialog::backdrop { background: rgba(8, 10, 13, .6); backdrop-filter: blur(2px); }
@@ -231,10 +231,10 @@ details.perf[open] summary { margin-bottom: 10px; }
   <p class="cx-label">Operations</p>
   <nav class="cx-nav" aria-label="Site">
     <a href="/app" data-nav="reader" aria-current="page"><i class="bi bi-camera-video" aria-hidden="true"></i><span>Live reader</span></a>
-    <a href="/history#todo" data-nav="todo"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Needs checking</span><em class="cx-badge" data-todo hidden></em></a>
+    <a href="/history#todo" data-nav="todo" title="Plates the camera wasn't sure about, waiting for you to confirm or correct"><i class="bi bi-patch-question" aria-hidden="true"></i><span>Review</span><em class="cx-badge" data-todo hidden title="Plates waiting for a person to check"></em></a>
     <a href="/history" data-nav="history"><i class="bi bi-clock-history" aria-hidden="true"></i><span>History</span></a>
     <a href="/history#summary" data-nav="summary"><i class="bi bi-bar-chart" aria-hidden="true"></i><span>Daily summary</span></a>
-    <button type="button" id="settingsBtn" data-nav="settings" aria-haspopup="dialog"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></button>
+    <button type="button" id="settingsBtn" data-nav="settings" aria-controls="settings"><i class="bi bi-gear" aria-hidden="true"></i><span>Settings</span></button>
   </nav>
   <div class="cx-foot">
     <div class="status" aria-live="polite"><span class="dot" id="srvDot"></span><span class="cx-st-name">Plate reader</span><span id="srvText">Starting…</span></div>
@@ -367,6 +367,62 @@ details.perf[open] summary { margin-bottom: 10px; }
           </details>
         </section>
 
+        <section class="card panel settingspanel" id="settings" aria-labelledby="settingsTitle">
+          <div class="panel-head"><h2 id="settingsTitle">Settings</h2>
+            <span class="sub">Saved on this computer</span><button class="btn ghost" id="settingsReset">Reset to defaults</button></div>
+          <div class="set-grid">
+    <fieldset class="opt">
+      <legend>When to log a plate</legend>
+      <div class="seg" id="seg-report">
+        <label><input type="radio" name="s-report" value="best" checked><span>When confirmed</span></label>
+        <label><input type="radio" name="s-report" value="first"><span>Right away</span></label>
+      </div>
+      <small id="h-report"></small>
+    </fieldset>
+
+    <fieldset class="opt">
+      <legend>Strictness</legend>
+      <div class="seg" id="seg-strict">
+        <label><input type="radio" name="s-strict" value="strict"><span>Strict</span></label>
+        <label><input type="radio" name="s-strict" value="normal" checked><span>Normal</span></label>
+        <label><input type="radio" name="s-strict" value="relaxed"><span>Relaxed</span></label>
+      </div>
+      <small id="h-strict"></small>
+    </fieldset>
+
+    <div class="field"><label for="s-ttl">Log the same car again after</label>
+      <select id="s-ttl">
+        <option value="0">Every time it's seen</option>
+        <option value="60" selected>1 minute</option>
+        <option value="300">5 minutes</option>
+        <option value="900">15 minutes</option>
+        <option value="1800">30 minutes</option>
+        <option value="3600">1 hour</option>
+      </select>
+      <small>A car that stays in view or comes back sooner is logged only once.</small></div>
+
+    <div class="field"><label for="s-watch">Watchlist</label>
+      <textarea id="s-watch" rows="3" placeholder="One plate per line, e.g. ABC1234" spellcheck="false"></textarea>
+      <small id="h-watch">You'll get an alert as soon as one of these plates is logged.</small>
+      <label class="check"><input type="checkbox" id="s-sound" checked> Play a sound on alerts</label></div>
+          </div>
+    <details class="adv">
+      <summary>Advanced</summary>
+      <div class="adv-body">
+        <p class="muted" style="margin:0;font-size:12.5px">For installers. Changing these sets Strictness to Custom.</p>
+        <div class="field"><label for="s-ocr">Certainty needed to accept a read</label><output id="o-ocr"></output>
+          <input type="range" id="s-ocr" min="0.5" max="0.999" step="0.005" value="0.95"></div>
+        <div class="field"><label for="s-det">Plate finding sensitivity</label><output id="o-det"></output>
+          <input type="range" id="s-det" min="0.1" max="0.95" step="0.05" value="0.5">
+          <small>Lower finds more plates but may box things that aren't plates.</small></div>
+        <div class="field"><span class="lbl">Video system link</span><small id="h-link">Checking…</small></div>
+        <div class="field"><span class="lbl">Security platform</span><small id="h-platform">Checking…</small></div>
+        <div class="field"><label for="s-votes">Clear views needed per vehicle</label><output id="o-votes"></output>
+          <input type="range" id="s-votes" min="1" max="6" step="1" value="2"></div>
+      </div>
+    </details>
+        </section>
+
       </div>
 
       <aside class="side">
@@ -413,67 +469,6 @@ details.perf[open] summary { margin-bottom: 10px; }
     <div id="dt-review"></div>
   </div>
 </dialog>
-
-<dialog id="settings" aria-labelledby="settingsTitle">
-  <div class="dlg">
-    <div class="dlg-head"><h2 id="settingsTitle">Settings</h2><button class="btn ghost" id="settingsClose">Done</button></div>
-
-    <fieldset class="opt">
-      <legend>When to log a plate</legend>
-      <div class="seg" id="seg-report">
-        <label><input type="radio" name="s-report" value="best" checked><span>When confirmed</span></label>
-        <label><input type="radio" name="s-report" value="first"><span>Right away</span></label>
-      </div>
-      <small id="h-report"></small>
-    </fieldset>
-
-    <fieldset class="opt">
-      <legend>Strictness</legend>
-      <div class="seg" id="seg-strict">
-        <label><input type="radio" name="s-strict" value="strict"><span>Strict</span></label>
-        <label><input type="radio" name="s-strict" value="normal" checked><span>Normal</span></label>
-        <label><input type="radio" name="s-strict" value="relaxed"><span>Relaxed</span></label>
-      </div>
-      <small id="h-strict"></small>
-    </fieldset>
-
-    <div class="field"><label for="s-ttl">Log the same car again after</label>
-      <select id="s-ttl">
-        <option value="0">Every time it's seen</option>
-        <option value="60" selected>1 minute</option>
-        <option value="300">5 minutes</option>
-        <option value="900">15 minutes</option>
-        <option value="1800">30 minutes</option>
-        <option value="3600">1 hour</option>
-      </select>
-      <small>A car that stays in view or comes back sooner is logged only once.</small></div>
-
-    <div class="field"><label for="s-watch">Watchlist</label>
-      <textarea id="s-watch" rows="3" placeholder="One plate per line, e.g. ABC1234" spellcheck="false"></textarea>
-      <small id="h-watch">You'll get an alert as soon as one of these plates is logged.</small>
-      <label class="check"><input type="checkbox" id="s-sound" checked> Play a sound on alerts</label></div>
-
-    <details class="adv">
-      <summary>Advanced</summary>
-      <div class="adv-body">
-        <p class="muted" style="margin:0;font-size:12.5px">For installers. Changing these sets Strictness to Custom.</p>
-        <div class="field"><label for="s-ocr">Certainty needed to accept a read</label><output id="o-ocr"></output>
-          <input type="range" id="s-ocr" min="0.5" max="0.999" step="0.005" value="0.95"></div>
-        <div class="field"><label for="s-det">Plate finding sensitivity</label><output id="o-det"></output>
-          <input type="range" id="s-det" min="0.1" max="0.95" step="0.05" value="0.5">
-          <small>Lower finds more plates but may box things that aren't plates.</small></div>
-        <div class="field"><span class="lbl">Video system link</span><small id="h-link">Checking…</small></div>
-        <div class="field"><span class="lbl">Security platform</span><small id="h-platform">Checking…</small></div>
-        <div class="field"><label for="s-votes">Clear views needed per vehicle</label><output id="o-votes"></output>
-          <input type="range" id="s-votes" min="1" max="6" step="1" value="2"></div>
-      </div>
-    </details>
-
-    <div class="dlg-foot"><button class="btn ghost" id="settingsReset">Reset to defaults</button><span class="muted">Saved on this computer</span></div>
-    <p class="note">Runs entirely on this computer; images are not sent anywhere. Recognition uses example models for demonstration, so accuracy on real cameras will differ.</p>
-  </div>
-</dialog>
-
 <script src="/assets/review.js"></script>
 <script>
 "use strict";
@@ -540,8 +535,15 @@ $("s-watch").addEventListener("input", () => { clearTimeout(watchTimer); watchTi
 $("settingsReset").onclick = () => { applySettings({}); saveSettings(); };
 $("detailsClose").onclick = () => $("details").close();
 $("details").addEventListener("click", (e) => { if (e.target === $("details")) $("details").close(); });
-const dlg = $("settings");
-$("settingsBtn").onclick = () => { dlg.showModal(); showDelivery(); };
+/* Settings is a card on the Reader (no pop-up): the sidebar button scrolls to it */
+function goSettings() {
+  const card = $("settings");
+  card.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
+  showDelivery();
+}
+$("settingsBtn").onclick = goSettings;
+document.querySelector("#settings details.adv").addEventListener("toggle", (e) => { if (e.target.open) showDelivery(); });
 /* Advanced -> Security platform: is the reader handing events to the platform (lpr_delivery.py)? */
 async function showDelivery() {
   const el = $("h-platform");
@@ -552,8 +554,6 @@ async function showDelivery() {
       : s.writable ? "Connected. All events have been sent." : "Starting…";
   } catch { el.textContent = "Unknown (the reader isn't responding)."; }
 }
-$("settingsClose").onclick = () => dlg.close();
-dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
 
 /* Watchlist: plates are compared without spaces/dashes, upper-case. */
 const normPlate = (s) => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
@@ -884,6 +884,7 @@ function routeHash() {
   const h = location.hash.slice(1);
   const tab = [...document.querySelectorAll(".tab")].find((x) => x.dataset.hash === h);
   if (tab) showMode(tab.dataset.view);
+  else if (h === "settings") goSettings();
 }
 window.addEventListener("hashchange", routeHash);
 
@@ -1135,7 +1136,8 @@ function fitLog() {
   el.style.height = Math.max(380, window.innerHeight - top - 16) + "px";
 }
 window.addEventListener("resize", fitLog); window.addEventListener("scroll", fitLog, { passive: true }); fitLog();
-if (location.hash === "#settings") $("settingsBtn").click();  // sidebar "Settings" from another page
+showDelivery();
+if (location.hash === "#settings") requestAnimationFrame(goSettings);  // sidebar "Settings" from another page
 loadSamples().then(() => {
   // Shortcuts: #runall tests all photos, #webcam starts the webcam.
   if (location.hash === "#runall") $("runAll").click();
